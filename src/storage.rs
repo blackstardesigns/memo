@@ -11,6 +11,28 @@ use crate::note::{self, Folder, Note};
 /// so this file is ignored by [`Store::list`]).
 const FOLDERS_FILE: &str = "folders.json";
 
+/// Write `contents` to `path` atomically: write to a sibling `.tmp` file in the
+/// same directory, then rename it over `path`. A crash or power loss mid-write
+/// leaves the `.tmp` file behind rather than a truncated, unparseable `path`.
+fn atomic_write(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, contents).with_context(|| format!("writing {}", tmp.display()))?;
+    fs::rename(&tmp, path).with_context(|| format!("finalizing {}", path.display()))?;
+    Ok(())
+}
+
+/// Remove `path`, treating "already gone" as success (deletes are idempotent)
+/// but propagating real errors (e.g. a permissions failure) instead of hiding
+/// them — a silently-failed delete leaves the note reappearing on the next
+/// refresh with no explanation.
+fn remove_if_exists(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("deleting {}", path.display())),
+    }
+}
+
 /// File-backed note store rooted at a single directory.
 pub struct Store {
     dir: PathBuf,
@@ -76,18 +98,18 @@ impl Store {
     /// Persist a note, stamping `modified` to now. Writes the refined sidecar if present.
     pub fn save(&self, note: &mut Note) -> Result<()> {
         note.meta.modified = Utc::now();
-        fs::write(self.note_path(&note.meta.id), note.to_file_string()?)
+        atomic_write(&self.note_path(&note.meta.id), note.to_file_string()?)
             .with_context(|| format!("saving note {}", note.meta.id))?;
         if let Some(refined) = &note.refined {
-            fs::write(self.refined_path(&note.meta.id), refined)?;
+            atomic_write(&self.refined_path(&note.meta.id), refined)?;
         }
         Ok(())
     }
 
     /// Delete a note and its refined sidecar.
     pub fn delete(&self, id: &str) -> Result<()> {
-        let _ = fs::remove_file(self.note_path(id));
-        let _ = fs::remove_file(self.refined_path(id));
+        remove_if_exists(&self.note_path(id))?;
+        remove_if_exists(&self.refined_path(id))?;
         Ok(())
     }
 
@@ -125,9 +147,7 @@ impl Store {
     /// Persist the folder index, overwriting it with `folders`.
     pub fn save_folders(&self, folders: &[Folder]) -> Result<()> {
         let json = serde_json::to_string_pretty(folders).context("serializing folders")?;
-        fs::write(self.folders_path(), json)
-            .with_context(|| format!("writing {}", self.folders_path().display()))?;
-        Ok(())
+        atomic_write(&self.folders_path(), json)
     }
 }
 
@@ -153,9 +173,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn delete_of_missing_note_is_not_an_error() {
+        // Deletes are idempotent: a note that's already gone (or never existed)
+        // must not surface as a failure.
+        let dir = crate::testutil::TempDir::new("ant-delete-missing");
+        let store = Store::new(dir.to_path_buf()).unwrap();
+        assert!(store.delete("nonexistent-id").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_propagates_permission_errors_instead_of_swallowing_them() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = crate::testutil::TempDir::new("ant-delete-err");
+        let store = Store::new(dir.to_path_buf()).unwrap();
+
+        let mut n = Note::new();
+        n.content = "hello".into();
+        store.save(&mut n).unwrap();
+
+        // Removing a file requires write permission on its directory.
+        let mut perms = fs::metadata(&dir).unwrap().permissions();
+        perms.set_mode(0o500);
+        fs::set_permissions(&dir, perms).unwrap();
+
+        let err = store.delete(&n.meta.id);
+
+        // Restore write permission so the file (and temp dir) can be cleaned up,
+        // before asserting, so a failure doesn't leak an unremovable directory.
+        let mut perms = fs::metadata(&dir).unwrap().permissions();
+        perms.set_mode(0o700);
+        fs::set_permissions(&dir, perms).unwrap();
+
+        assert!(err.is_err(), "a real deletion failure must not be swallowed");
+        // The note must still be on disk since the delete failed.
+        assert_eq!(store.list().unwrap().len(), 1);
+    }
+
+    #[test]
     fn save_list_delete_roundtrip() {
-        let dir = std::env::temp_dir().join(format!("ant-test-{}", uuid::Uuid::new_v4()));
-        let store = Store::new(dir.clone()).unwrap();
+        let dir = crate::testutil::TempDir::new("ant-test");
+        let store = Store::new(dir.to_path_buf()).unwrap();
 
         let mut n = Note::new();
         n.meta.title = "First".into();
@@ -175,14 +234,34 @@ mod tests {
 
         store.delete(&n.meta.id).unwrap();
         assert_eq!(store.list().unwrap().len(), 0);
+    }
 
-        let _ = fs::remove_dir_all(dir);
+    #[test]
+    fn save_writes_via_tmp_then_rename_so_a_stray_tmp_cannot_corrupt_the_note() {
+        let dir = crate::testutil::TempDir::new("ant-atomic");
+        let store = Store::new(dir.to_path_buf()).unwrap();
+
+        let mut n = Note::new();
+        n.content = "original".into();
+        store.save(&mut n).unwrap();
+
+        // A completed save leaves no `.tmp` behind — the rename actually happened.
+        assert!(!dir.join(format!("{}.tmp", n.meta.id)).exists());
+
+        // Simulate a crash mid-write on a *subsequent* save: the `.tmp` file
+        // lands on disk but the rename that would replace the real note never
+        // runs. The original note file must be completely unaffected.
+        fs::write(dir.join(format!("{}.tmp", n.meta.id)), "GARBAGE-HALF-WRITTEN").unwrap();
+
+        let loaded = store.list().unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].content, "original");
     }
 
     #[test]
     fn folders_roundtrip_and_default_empty() {
-        let dir = std::env::temp_dir().join(format!("ant-folders-{}", uuid::Uuid::new_v4()));
-        let store = Store::new(dir.clone()).unwrap();
+        let dir = crate::testutil::TempDir::new("ant-folders");
+        let store = Store::new(dir.to_path_buf()).unwrap();
 
         // No index file yet => no folders, and note listing ignores folders.json.
         assert!(store.list_folders().unwrap().is_empty());
@@ -208,14 +287,12 @@ mod tests {
             listed[0].meta.folder.as_deref(),
             Some(folders[0].id.as_str())
         );
-
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
     fn corrupt_folders_index_is_backed_up_not_clobbered() {
-        let dir = std::env::temp_dir().join(format!("ant-folders-bad-{}", uuid::Uuid::new_v4()));
-        let store = Store::new(dir.clone()).unwrap();
+        let dir = crate::testutil::TempDir::new("ant-folders-bad");
+        let store = Store::new(dir.to_path_buf()).unwrap();
 
         let corrupt = "{ this is not valid json";
         fs::write(dir.join("folders.json"), corrupt).unwrap();
@@ -229,7 +306,5 @@ mod tests {
         assert!(bak.exists());
         assert_eq!(fs::read_to_string(&bak).unwrap(), corrupt);
         assert!(!dir.join("folders.json").exists());
-
-        let _ = fs::remove_dir_all(dir);
     }
 }

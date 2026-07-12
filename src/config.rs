@@ -306,6 +306,22 @@ pub fn expand_tilde(s: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Extract the port from a `base_url`'s authority. `None` when the URL has no
+/// explicit port. Shared by `llm.rs` (which server to send refine requests to)
+/// and `server.rs` (which port to launch the managed server on) so the two
+/// don't drift out of sync with each other.
+pub fn url_port(base_url: &str) -> Option<u16> {
+    let after_scheme = base_url.split("://").nth(1).unwrap_or(base_url);
+    let authority = after_scheme.split('/').next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    // For a bracketed IPv6 literal (`[::1]:8080`) the port follows the `]`.
+    let after_host = match host_port.strip_prefix('[') {
+        Some(rest) => rest.split(']').nth(1).unwrap_or(""),
+        None => host_port,
+    };
+    after_host.rsplit(':').next()?.parse::<u16>().ok()
+}
+
 /// Parse a key-binding string like `"F5"`, `"ctrl+g"`, or `"ctrl+space"` into a
 /// `(KeyCode, KeyModifiers)` pair. Tokens are split on `+`; the final token is the
 /// key and any preceding tokens are modifiers. Case-insensitive. Falls back to
@@ -517,6 +533,29 @@ meta = "#585b70"       # created/modified timestamps on tiles and in the editor
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn example_toml_matches_embedded_default() {
+        // config.example.toml is shipped to users as documentation; it must stay
+        // byte-for-byte identical to the default this binary actually writes on
+        // first launch, or the example silently drifts out of date.
+        let example = include_str!("../config.example.toml");
+        assert_eq!(
+            example, DEFAULT_CONFIG_TOML,
+            "config.example.toml is out of sync with DEFAULT_CONFIG_TOML in src/config.rs"
+        );
+    }
+
+    #[test]
+    fn parses_port_from_base_url() {
+        assert_eq!(url_port("http://localhost:8080/v1"), Some(8080));
+        assert_eq!(url_port("http://127.0.0.1:11434/v1"), Some(11434));
+        assert_eq!(url_port("https://user:pw@host:9000/v1"), Some(9000));
+        assert_eq!(url_port("http://[::1]:8080/v1"), Some(8080));
+        // No explicit port: nothing to wait on, so the request is sent straight away.
+        assert_eq!(url_port("http://localhost/v1"), None);
+        assert_eq!(url_port("http://[::1]/v1"), None);
+    }
 
     #[test]
     fn defaults_fill_in_for_empty_file() {

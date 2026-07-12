@@ -5,8 +5,9 @@
 //! updates `provider` / `base_url` / `model` in `config.toml` (preserving the
 //! file's comments) and optionally installs the chosen backend.
 
+use std::ffi::OsStr;
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
@@ -40,13 +41,13 @@ pub fn run() -> Result<()> {
     let options = [
         mlx_label,
         ollama_label,
-        String::from("Skip — don't change the server now"),
+        String::from("Skip — don't change the AI server now"),
     ];
     // Default highlight: MLX on macOS (Apple Silicon), Ollama elsewhere.
     let default = if is_macos { 0 } else { 1 };
 
     println!();
-    println!("  Choose a local LLM server for memo's AI refinement:");
+    println!("  Choose a local AI server for memo's refinement:");
     println!("  (↑/↓ move · space/enter select · esc cancel)");
     println!();
 
@@ -62,7 +63,7 @@ pub fn run() -> Result<()> {
         0 => setup_mlx(is_macos, mlx_here),
         1 => setup_ollama(is_macos, ollama),
         _ => {
-            println!("  Skipped — the server configuration was left unchanged.");
+            println!("  Skipped — nothing changed.");
             Ok(())
         }
     }
@@ -303,14 +304,38 @@ fn run_cmd(prog: &str, args: &[&str]) -> bool {
 /// First match for `name` on `$PATH`, if any.
 fn which(name: &str) -> Option<PathBuf> {
     let paths = std::env::var_os("PATH")?;
-    std::env::split_paths(&paths).find_map(|dir| {
-        let p = dir.join(name);
-        if p.is_file() {
-            Some(p)
-        } else {
-            None
+    let pathext = std::env::var_os("PATHEXT");
+    std::env::split_paths(&paths)
+        .find_map(|dir| which_in_dir(&dir, name, cfg!(windows), pathext.as_deref()))
+}
+
+/// Core lookup for a single `PATH` directory. `is_windows` and `pathext` are
+/// passed in (rather than read from `cfg!`/the environment directly) so the
+/// Windows extension-probing logic can be unit tested on any host.
+///
+/// On Windows, executables normally carry an extension (`ollama.exe`, `brew.cmd`)
+/// that isn't part of the bare command name callers pass in, so `dir.join(name)`
+/// alone never exists and every tool reports as "not installed" even when it is.
+/// `PATHEXT` lists the extensions the shell tries when resolving a bare command
+/// name (e.g. `.COM;.EXE;.BAT;.CMD`, always semicolon-delimited regardless of
+/// host) — probe those too.
+fn which_in_dir(dir: &Path, name: &str, is_windows: bool, pathext: Option<&OsStr>) -> Option<PathBuf> {
+    let candidate = dir.join(name);
+    if candidate.is_file() {
+        return Some(candidate);
+    }
+    if is_windows {
+        let pathext = pathext
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".to_string());
+        for ext in pathext.split(';').filter(|e| !e.is_empty()) {
+            let with_ext = dir.join(format!("{name}{ext}"));
+            if with_ext.is_file() {
+                return Some(with_ext);
+            }
         }
-    })
+    }
+    None
 }
 
 /// Whether the `mlx_lm` Python package is importable.
@@ -326,7 +351,52 @@ fn mlx_installed() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::set_toml_value;
+    use super::{set_toml_value, which_in_dir};
+
+    #[test]
+    fn which_in_dir_finds_extensionless_binary_on_unix() {
+        let dir = crate::testutil::TempDir::new("ant-which-unix");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ollama"), "").unwrap();
+
+        assert_eq!(
+            which_in_dir(&dir, "ollama", false, None),
+            Some(dir.join("ollama"))
+        );
+        assert_eq!(which_in_dir(&dir, "missing", false, None), None);
+    }
+
+    #[test]
+    fn which_in_dir_probes_pathext_on_windows() {
+        let dir = crate::testutil::TempDir::new("ant-which-win");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ollama.EXE"), "").unwrap();
+
+        // A bare name never exists on its own — only the extended form does.
+        assert!(!dir.join("ollama").exists());
+        assert_eq!(
+            which_in_dir(&dir, "ollama", true, Some(std::ffi::OsStr::new(".COM;.EXE;.BAT;.CMD"))),
+            Some(dir.join("ollama.EXE"))
+        );
+        // Off Windows, the same layout must NOT resolve — proves the extension
+        // probing is gated on `is_windows`, not applied unconditionally.
+        assert_eq!(
+            which_in_dir(&dir, "ollama", false, Some(std::ffi::OsStr::new(".COM;.EXE;.BAT;.CMD"))),
+            None
+        );
+    }
+
+    #[test]
+    fn which_in_dir_falls_back_to_default_pathext_when_unset() {
+        let dir = crate::testutil::TempDir::new("ant-which-def");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("brew.CMD"), "").unwrap();
+
+        assert_eq!(
+            which_in_dir(&dir, "brew", true, None),
+            Some(dir.join("brew.CMD"))
+        );
+    }
 
     #[test]
     fn replaces_existing_value_and_keeps_comments() {

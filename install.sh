@@ -170,9 +170,13 @@ _pkg_install() {
     fi
     sudo apt-get install -y "$1" || return 1
   elif command -v dnf >/dev/null 2>&1; then
-    sudo dnf install -y "$2" || return 1
+    # Unquoted on purpose: $2 may hold several space-separated package names
+    # (e.g. "gcc gcc-c++ make"), which must word-split into separate args.
+    # shellcheck disable=SC2086
+    sudo dnf install -y $2 || return 1
   elif command -v yum >/dev/null 2>&1; then
-    sudo yum install -y "$2" || return 1
+    # shellcheck disable=SC2086
+    sudo yum install -y $2 || return 1
   elif command -v pacman >/dev/null 2>&1; then
     sudo pacman -S --noconfirm "$3" || return 1
   elif command -v zypper >/dev/null 2>&1; then
@@ -215,7 +219,11 @@ banner
 info "A keyboard-driven note-taker that refines your notes with a ${BOLD}local${RESET} AI."
 info "Target: ${BOLD}${OS_LABEL} (${ARCH})${RESET}"
 printf '\n'
-ask "Ready to install memo?" Y || { info "Cancelled — nothing was changed."; exit 0; }
+# Interactive: default No ([y/N]) so Enter alone doesn't install.
+# Non-interactive (CI, piped without a tty): proceed, as before.
+if [ -e /dev/tty ] && [ -t 1 ]; then
+  ask "Ready to install memo?" N || { info "Cancelled — nothing was changed."; exit 0; }
+fi
 printf '\n'
 
 # ── Linux: ensure ALSA runtime dependency ─────────────────────────────────────
@@ -288,6 +296,40 @@ _ensure_local_bin_on_path() {
   esac
   printf '\n# Added by memo installer\nexport PATH="%s/.local/bin:$PATH"\n' "$HOME" >> "$_rc"
   info "Added ~/.local/bin to PATH in $_rc — open a new terminal or run: export PATH=\"\$HOME/.local/bin:\$PATH\""
+}
+
+# ── man page ───────────────────────────────────────────────────────────────────
+# Generated on the fly from the binary itself (`memo --man`, backed by
+# clap_mangen) so it's always in sync with the installed version — no separate
+# doc source, and no changes needed to the release archives.
+_ensure_local_man_on_manpath() {
+  case ":${MANPATH:-}:" in
+    *":$HOME/.local/share/man:"*) return 0 ;;
+  esac
+  _shell="$(basename "${SHELL:-sh}")"
+  case "$_shell" in
+    zsh)  _rc="$HOME/.zshrc" ;;
+    bash) _rc="$HOME/.bashrc" ;;
+    *)    _rc="$HOME/.profile" ;;
+  esac
+  # Trailing colon (after any existing MANPATH) tells `man` to keep searching
+  # its own default directories too, instead of replacing them.
+  printf '\n# Added by memo installer\nexport MANPATH="%s/.local/share/man:${MANPATH:+$MANPATH:}"\n' "$HOME" >> "$_rc"
+  info "Added ~/.local/share/man to MANPATH in $_rc — open a new terminal for  man memo  to work"
+}
+
+install_man_page() {
+  if [ "$INSTALL_DIR" = "/usr/local/bin" ]; then
+    _man_dir="/usr/local/share/man/man1"
+  else
+    _man_dir="$HOME/.local/share/man/man1"
+  fi
+  if mkdir -p "$_man_dir" 2>/dev/null && "$INSTALL_DIR/memo" --man > "$_man_dir/memo.1" 2>/dev/null; then
+    ok "man page installed to $_man_dir/memo.1"
+    [ "$_man_dir" = "$HOME/.local/share/man/man1" ] && _ensure_local_man_on_manpath
+  else
+    warn "Could not install the man page (non-fatal — memo --help and memo help still work)"
+  fi
 }
 
 # ── prebuilt download ─────────────────────────────────────────────────────────
@@ -412,7 +454,11 @@ build_from_source() {
         die "No C/C++ compiler found. Run: xcode-select --install, then re-run ./install.sh."
         ;;
       *)
-        spin "Installing build tools" sh -c "_pkg_install build-essential 'gcc gcc-c++ make' base-devel build-base" || true
+        # Call _pkg_install directly (not via `sh -c`): spin backgrounds "$@" as a
+        # forked job of THIS shell, which inherits shell functions; a fresh `sh -c`
+        # child would not know about `_pkg_install` and silently fail (masked by
+        # `|| true`, so the auto-install path became a no-op).
+        spin "Installing build tools" _pkg_install build-essential "gcc gcc-c++ make" base-devel build-base || true
         ;;
     esac
     if ! command -v cc >/dev/null 2>&1 && ! command -v clang >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
@@ -423,7 +469,7 @@ build_from_source() {
     if [ "$OS" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
       spin "Installing cmake" brew install cmake || true
     else
-      spin "Installing cmake" sh -c "_pkg_install cmake cmake cmake cmake" || true
+      spin "Installing cmake" _pkg_install cmake cmake cmake cmake || true
     fi
     if ! command -v cmake >/dev/null 2>&1; then
       case "$OS" in
@@ -459,6 +505,7 @@ print_summary() {
   _boxline "toggle refined  Tab"
   _boxline "dictation       hold  F5  (double-press: live)"
   _boxline "help / keys     Ctrl+H"
+  _boxline "quit            Ctrl+C / Ctrl+Q / q"
   printf '   %s╰%s╯%s\n' "$YELLOW" "$HBAR" "$RESET"
   printf '\n'
 }
@@ -493,6 +540,8 @@ fi
 if [ "$INSTALL_DIR" = "$HOME/.local/bin" ]; then
   _ensure_local_bin_on_path
 fi
+
+install_man_page
 
 # ── choose the local LLM backend (mlx-lm or Ollama) ───────────────────────────
 is_interactive() { [ -e /dev/tty ] && [ -t 1 ]; }

@@ -91,6 +91,8 @@ pub enum Modal {
         cursor: usize,
     },
     Export(String),
+    /// The path typed into `Export` already exists; confirm before overwriting it.
+    ConfirmOverwriteExport(String),
     /// Prompt for a new folder's title.
     NewFolder(String),
     /// Pick a destination folder for a note. `sel` is the highlighted row:
@@ -328,6 +330,17 @@ pub struct App {
     last_edit: Option<Instant>,
 
     pub should_quit: bool,
+
+    /// Test-only: an owning handle to this App's temp data directory, so it's
+    /// removed when the App (and thus the test that built it) goes out of
+    /// scope — including on a panicking assertion, unlike a manual cleanup
+    /// call at the end of the test, which a panic above it would skip.
+    #[cfg(test)]
+    pub(crate) test_temp_guard: Option<crate::testutil::TempDir>,
+    /// Test-only: keeps a mock HTTP server's accept-loop thread alive for
+    /// exactly as long as this App, instead of it running until process exit.
+    #[cfg(test)]
+    pub(crate) test_mock_server: Option<crate::testutil::MockServer>,
 }
 
 impl App {
@@ -378,6 +391,10 @@ impl App {
             dirty: false,
             last_edit: None,
             should_quit: false,
+            #[cfg(test)]
+            test_temp_guard: None,
+            #[cfg(test)]
+            test_mock_server: None,
         };
         app.rebuild_items();
         app
@@ -423,14 +440,14 @@ impl App {
             Ok(Some(server)) => {
                 self.server = Some(server);
                 self.set_status(format!(
-                    "{} server starting — the model may take a moment to load.",
+                    "{} AI server starting — the model may take a moment to load.",
                     self.cfg.provider.label()
                 ));
             }
             Ok(None) => {} // auto-start off, or an unmanaged server already serves
             Err(e) => {
                 self.server_start_error = Some(format!(
-                    "{} server did not start:\n\n{e:#}",
+                    "{} AI server did not start:\n\n{e:#}",
                     self.cfg.provider.label()
                 ));
             }
@@ -442,7 +459,7 @@ impl App {
     /// is signalled before the process exits.
     pub fn stop_managed_server(&mut self) {
         if let Some(server) = self.server.take() {
-            println!("Stopping {} server…", self.cfg.provider.label());
+            println!("Stopping {} AI server…", self.cfg.provider.label());
             drop(server); // ManagedServer::drop sends SIGTERM/SIGKILL and clears the pid file
         }
         self.server_idle_deadline = None;
@@ -463,7 +480,7 @@ impl App {
         if let Some(server) = ManagedServer::start(&self.cfg)? {
             self.server = Some(server);
             self.set_status(format!(
-                "Starting {} server — loading the model may take a moment…",
+                "Starting {} AI server — loading the model may take a moment…",
                 self.cfg.provider.label()
             ));
         }
@@ -541,7 +558,7 @@ impl App {
         if let Some(deadline) = self.server_idle_deadline {
             if !self.is_refining() && Instant::now() >= deadline {
                 self.shutdown_server_async();
-                self.set_status("Stopped the model server to free memory.");
+                self.set_status("Stopped the AI server to free memory.");
             }
         }
         // Debounced autosave while editing.
@@ -584,6 +601,10 @@ impl App {
         self.refine_rx = None;
         match msg {
             RefineMsg::Done(text) => {
+                // Flush whatever the user has typed since `start_refine` synced
+                // (the editor stays live while a refine runs) so it isn't
+                // clobbered by the `load_view()` below.
+                self.sync_active();
                 let mut save_err = None;
                 if let Some(note) = self.editing.as_mut() {
                     note.refined = Some(text.clone());
@@ -599,18 +620,25 @@ impl App {
                 }
                 self.editor_view = EditorView::Refined;
                 self.load_view();
-                self.dirty = false;
                 match save_err {
                     Some(e) => {
+                        // The save failed, so the refined text only exists in memory —
+                        // keep the buffer dirty so autosave retries instead of losing it.
+                        self.dirty = true;
                         self.refine_status = RefineStatus::Error;
-                        self.modal = Modal::Error(format!("Refined, but failed to save:\n\n{e:#}"));
+                        self.modal = Modal::Error(format!(
+                            "Refined successfully, but couldn't save the result:\n\n{e:#}"
+                        ));
                     }
-                    None => self.refine_status = RefineStatus::Done,
+                    None => {
+                        self.dirty = false;
+                        self.refine_status = RefineStatus::Done;
+                    }
                 }
             }
             RefineMsg::Error(e) => {
                 self.refine_status = RefineStatus::Error;
-                self.modal = Modal::Error(format!("Refine failed:\n\n{e}"));
+                self.modal = Modal::Error(format!("Couldn't refine:\n\n{e}"));
             }
         }
         // The refine is done (success or failure); in on-demand mode start the
@@ -623,7 +651,7 @@ impl App {
             return;
         }
         if let Err(e) = self.save_editing() {
-            self.set_status(format!("Autosave failed: {e}"));
+            self.set_status(format!("Couldn't autosave: {e}"));
         }
     }
 
@@ -634,13 +662,13 @@ impl App {
         match self.store.list() {
             Ok(n) => self.notes = n,
             Err(e) => {
-                self.set_status(format!("Failed to load notes: {e}"));
+                self.set_status(format!("Couldn't load notes: {e}"));
                 self.notes = Vec::new();
             }
         }
         match self.store.list_folders() {
             Ok(f) => self.folders = f,
-            Err(e) => self.set_status(format!("Failed to load folders: {e}")),
+            Err(e) => self.set_status(format!("Couldn't load folders: {e}")),
         }
         // A folder we were viewing may have been removed externally.
         if let Some(id) = &self.current_folder {
@@ -864,7 +892,7 @@ impl App {
         self.refresh();
         self.screen = Screen::List;
         if let Err(e) = result {
-            self.modal = Modal::Error(format!("Failed to save:\n\n{e:#}"));
+            self.modal = Modal::Error(format!("Couldn't save the note:\n\n{e:#}"));
         }
     }
 
@@ -910,14 +938,14 @@ impl App {
         self.sync_active();
         let source = self.active_content();
         if source.trim().is_empty() {
-            self.set_status("Add text to refine");
+            self.set_status("Nothing to refine — the note is empty.");
             return;
         }
         // On-demand mode: spin the server up now (no-op when it is already running
         // or managed eagerly). A launch failure aborts the refine with an error.
         if let Err(e) = self.ensure_server_started() {
             self.modal = Modal::Error(format!(
-                "Couldn't start the {} server:\n\n{e:#}",
+                "Couldn't start the {} AI server:\n\n{e:#}",
                 self.cfg.provider.label()
             ));
             return;
@@ -941,12 +969,16 @@ impl App {
     }
 
     fn delete_selected(&mut self) {
-        if let Some(note) = self.selected_note() {
-            let id = note.meta.id.clone();
-            let _ = self.store.delete(&id);
-        }
+        let Some(note) = self.selected_note() else {
+            return;
+        };
+        let id = note.meta.id.clone();
+        let result = self.store.delete(&id);
         self.refresh();
-        self.set_status("Note deleted");
+        match result {
+            Ok(()) => self.set_status("Note deleted"),
+            Err(e) => self.modal = Modal::Error(format!("Couldn't delete the note:\n\n{e:#}")),
+        }
     }
 
     // ---- folders -----------------------------------------------------------
@@ -995,7 +1027,7 @@ impl App {
         }
         self.folders.push(Folder::new(title.to_string()));
         if let Err(e) = self.store.save_folders(&self.folders) {
-            self.modal = Modal::Error(format!("Failed to save folder:\n\n{e:#}"));
+            self.modal = Modal::Error(format!("Couldn't save the folder:\n\n{e:#}"));
             return;
         }
         self.rebuild_items();
@@ -1010,7 +1042,7 @@ impl App {
         let mut note = note.clone();
         note.meta.folder = target.clone();
         if let Err(e) = self.store.save(&mut note) {
-            self.modal = Modal::Error(format!("Failed to move note:\n\n{e:#}"));
+            self.modal = Modal::Error(format!("Couldn't move the note:\n\n{e:#}"));
             return;
         }
         self.refresh();
@@ -1038,7 +1070,7 @@ impl App {
         }
         self.folders.retain(|f| f.id != id);
         if let Err(e) = self.store.save_folders(&self.folders) {
-            self.modal = Modal::Error(format!("Failed to delete folder:\n\n{e:#}"));
+            self.modal = Modal::Error(format!("Couldn't delete the folder:\n\n{e:#}"));
             return;
         }
         if self.current_folder.as_deref() == Some(id) {
@@ -1240,19 +1272,27 @@ impl App {
 
     fn do_export(&mut self, path: &str) {
         let dest = config::expand_tilde(path.trim());
+        if dest.exists() {
+            self.modal = Modal::ConfirmOverwriteExport(dest.to_string_lossy().into_owned());
+            return;
+        }
+        self.export_to(&dest);
+    }
+
+    fn export_to(&mut self, dest: &std::path::Path) {
         let note = if self.screen == Screen::Editor {
             self.editing.clone()
         } else {
             self.selected_note().cloned()
         };
         let Some(note) = note else {
-            self.modal = Modal::Error("No note to export.".into());
+            self.modal = Modal::Error("No note to export".into());
             return;
         };
         let use_refined = self.screen == Screen::Editor && self.editor_view == EditorView::Refined;
-        match storage::export(&note, use_refined, &dest) {
+        match storage::export(&note, use_refined, dest) {
             Ok(()) => self.modal = Modal::Info(format!("Exported to:\n\n{}", dest.display())),
-            Err(e) => self.modal = Modal::Error(format!("Export failed:\n\n{e:#}")),
+            Err(e) => self.modal = Modal::Error(format!("Couldn't export the note:\n\n{e:#}")),
         }
     }
 
@@ -1264,10 +1304,24 @@ impl App {
     /// Repeat too, so auto-repeat typing still works when the Kitty protocol turns
     /// held keys into Press+Repeat instead of repeated Press events.
     pub fn on_key_event(&mut self, key: KeyEvent) {
-        // Receiving any real release event proves the terminal supports the Kitty
-        // keyboard protocol, regardless of what the startup capability query said.
-        if key.kind == KeyEventKind::Release {
+        // Receiving any real Repeat or Release event proves the terminal supports
+        // the Kitty keyboard protocol (legacy terminals only ever send Press),
+        // regardless of what the startup capability query said.
+        if matches!(key.kind, KeyEventKind::Repeat | KeyEventKind::Release) {
             self.gesture.set_release_supported(true);
+        }
+        // Ctrl+C / Ctrl+Q quit immediately from anywhere — any screen, any modal —
+        // matching the near-universal terminal convention. No confirmation prompt:
+        // notes are already saved (autosave in the editor, or already on disk in
+        // the list), so there's nothing a prompt would protect. Skipped only if
+        // the user has rebound dictation to this same combo, so we never steal
+        // a key they've deliberately repurposed.
+        if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
+            && (is_ctrl(&key, 'c') || is_ctrl(&key, 'q'))
+            && !self.gesture.matches(&key)
+        {
+            self.request_quit();
+            return;
         }
         if self.screen == Screen::Editor
             && matches!(self.modal, Modal::None)
@@ -1280,6 +1334,18 @@ impl App {
         if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
             self.on_key(key);
         }
+    }
+
+    /// Quit immediately, saving first if a note is open. Used by Ctrl+C / Ctrl+Q,
+    /// which — unlike `q` — bypass the "Quit memo?" confirmation entirely.
+    fn request_quit(&mut self) {
+        if self.screen == Screen::Editor {
+            if self.is_refining() {
+                self.set_status("Refine cancelled");
+            }
+            self.leave_editor();
+        }
+        self.should_quit = true;
     }
 
     pub fn on_key(&mut self, key: KeyEvent) {
@@ -1416,7 +1482,7 @@ impl App {
                         }
                         DictationStatus::Ready if self.dictation_loading => {
                             self.dictation_loading = false;
-                            self.set_status("🎤 Dictation ready");
+                            self.set_status("🎤 Dictation ready ✓");
                         }
                         _ => self.dictation_loading = false,
                     }
@@ -1434,7 +1500,7 @@ impl App {
                     // Instant attack: jump up to a new peak, let `on_tick` decay it.
                     self.dictation_level = self.dictation_level.max(normalize_level(l));
                 }
-                DictationMsg::Error(e) => self.set_status(format!("Dictation: {e}")),
+                DictationMsg::Error(e) => self.set_status(format!("Dictation failed: {e}")),
             }
         }
     }
@@ -1520,15 +1586,22 @@ impl App {
                 // Esc or `/` immediately dismisses search: clear the query and
                 // its filtering, and hand the keyboard back to the tiles.
                 KeyCode::Esc | KeyCode::Char('/') => self.exit_search(),
-                // The highlighted result is already selected, so Enter opens it
-                // straight from the search bar (returning later clears the search).
-                KeyCode::Enter => self.open_or_enter(),
+                // A single result is unambiguous, so Enter opens it straight from
+                // the search bar. With more than one match nothing is highlighted
+                // yet (see `draw_tiles`), so Enter instead hands the keyboard to
+                // the grid so arrow keys can pick one; Esc from there comes back
+                // here rather than dismissing the search outright.
+                KeyCode::Enter => {
+                    if self.items.len() > 1 {
+                        self.focus = Focus::Tiles;
+                    } else {
+                        self.open_or_enter();
+                    }
+                }
                 KeyCode::Backspace => {
                     self.search_query.pop();
                     self.rebuild_items();
                 }
-                KeyCode::Down => self.move_selection(self.list_columns as isize),
-                KeyCode::Up => self.move_selection(-(self.list_columns as isize)),
                 KeyCode::Char(c) => {
                     self.search_query.push(c);
                     self.rebuild_items();
@@ -1554,11 +1627,14 @@ impl App {
         }
         match key.code {
             KeyCode::Char('q') => self.modal = Modal::ConfirmQuit,
-            // Esc dismisses an active search first; otherwise it backs out of
-            // a folder, and at the top level it prompts to quit.
+            // Esc backs out one step at a time: from the grid it first hands
+            // the keyboard back to the search bar (an active search is still
+            // showing, query intact) rather than dismissing outright — a second
+            // Esc from the search bar itself is what clears the query. With no
+            // search active it backs out of a folder, then prompts to quit.
             KeyCode::Esc => {
                 if !self.search_query.is_empty() {
-                    self.exit_search();
+                    self.focus = Focus::Search;
                 } else if self.current_folder.is_some() {
                     self.leave_folder();
                 } else {
@@ -1613,6 +1689,14 @@ impl App {
 
     fn on_key_editor(&mut self, key: KeyEvent) {
         if key.code == KeyCode::Esc {
+            // Esc must always be able to leave the editor — it's the only exit.
+            // If a refine is in flight, cancel it: `leave_editor` calls
+            // `reset_refine_state`, which drops the receiver so any answer that
+            // arrives later lands on a closed channel and is harmlessly ignored
+            // by `poll_refine` (which sees `refine_rx == None`).
+            if self.is_refining() {
+                self.set_status("Refine cancelled");
+            }
             self.leave_editor();
             return;
         }
@@ -1688,6 +1772,12 @@ impl App {
             Modal::ConfirmDeleteFolder(id) => {
                 if matches!(key.code, KeyCode::Char('y') | KeyCode::Enter) {
                     self.delete_folder(&id);
+                }
+            }
+            Modal::ConfirmOverwriteExport(path) => {
+                if matches!(key.code, KeyCode::Char('y') | KeyCode::Enter) {
+                    let dest = std::path::PathBuf::from(path);
+                    self.export_to(&dest);
                 }
             }
             Modal::NewFolder(mut buf) => match key.code {
@@ -1964,7 +2054,23 @@ impl GestureState {
         }
     }
 
+    /// The capability query can wrongly answer "no" on a terminal that does
+    /// report releases, so support may be proven (by the first real Repeat or
+    /// Release event) in the middle of a gesture that started on the fallback
+    /// path. Migrate the in-flight episode so that first gesture still lands:
+    /// an un-partnered tap becomes the Kitty double-press anchor, and a key
+    /// believed down gets its down edge so the hold threshold can fire.
     fn set_release_supported(&mut self, supported: bool) {
+        if supported && !self.release_supported {
+            if self.prev_press.is_none() {
+                self.prev_press = self.pending_tap;
+            }
+            if self.down && self.down_since.is_none() {
+                self.down_since = self.last_signal;
+            }
+            self.pending_tap = None;
+            self.double_candidate = None;
+        }
         self.release_supported = supported;
     }
 
@@ -2000,13 +2106,29 @@ impl GestureState {
     }
 
     fn on_key(&mut self, kind: KeyEventKind, now: Instant) -> Option<GestureAction> {
+        // Repeat/Release events only occur under the Kitty protocol — receiving
+        // one on the dictation key itself proves support (and migrates any
+        // episode started on the fallback path), even if no other key has been
+        // pressed since launch and the capability query said "no".
+        if matches!(kind, KeyEventKind::Repeat | KeyEventKind::Release) {
+            self.set_release_supported(true);
+        }
         match kind {
             // While live, a single press ends the session (takes precedence).
             KeyEventKind::Press if self.live => self.on_press_live_stop(now),
             KeyEventKind::Press if self.release_supported => self.on_press_kitty(now),
             KeyEventKind::Press => self.on_press_fallback(now),
-            // Repeat/Release events only occur under the Kitty protocol.
             KeyEventKind::Repeat => {
+                // A Repeat proves the key is physically held *right now* — even
+                // if the press arrived on the fallback path and was timed out
+                // there (a slow OS initial-repeat delay outlasts REPEAT_TIMEOUT)
+                // or its Release was dropped. Restore the down state so the
+                // hold-threshold tick can start push-to-talk, dating the hold
+                // from the original press (`last_signal` before this repeat).
+                if !self.down {
+                    self.down = true;
+                    self.down_since = self.down_since.or(self.last_signal).or(Some(now));
+                }
                 self.last_signal = Some(now);
                 self.seen_repeat = true;
                 None
@@ -2046,20 +2168,57 @@ impl GestureState {
     // --- Kitty protocol path (exact: real press/release edges) --------------
 
     fn on_press_kitty(&mut self, now: Instant) -> Option<GestureAction> {
+        let gap = self.last_signal.map(|t| now.duration_since(t));
         self.last_signal = Some(now);
         if self.down {
             // A held key streams Repeat events, not Press, so a fresh Press while
-            // we still think the key is down means the previous Release was dropped
-            // (a terminal multiplexer like tmux/screen often doesn't forward
-            // key-up). When the prior press was a quick tap that never auto-repeated
-            // (`!seen_repeat`) and isn't an active hold (`!ptt`), recover from the
-            // missed release and read this as a fresh press — otherwise the second
-            // tap of a double-press is swallowed and live can never be toggled (and
-            // the lone first tap is misread as a stuck push-to-talk). An actively
-            // held push-to-talk is left to the repeat-gap safety net in `on_tick`.
-            if self.ptt || self.seen_repeat {
+            // we still think the key is down means either the previous Release was
+            // dropped (a terminal multiplexer like tmux/screen often doesn't
+            // forward key-up; macOS eats the F5 key-up for its own Dictation) or
+            // the terminal claimed Kitty support but actually delivers legacy
+            // auto-repeat (a stream of Presses with no Repeat/Release at all).
+            if self.seen_repeat {
+                // A genuine hold streaming Repeats; a stray Press changes nothing.
                 return None;
             }
+            // Presses at auto-repeat cadence are a legacy-style held key: treat
+            // them as repeats so the hold starts push-to-talk (once) instead of
+            // firing ToggleLive on every burst press, and so the repeat-gap
+            // safety net in `on_tick` ends the hold when the presses stop.
+            // With push-to-talk already running (started by the hold-threshold
+            // tick), accept the wider REPEAT_TIMEOUT: the *first* auto-repeat
+            // press lags by the OS initial delay, which can exceed AUTOREPEAT_GAP,
+            // and cutting the hold there would split the recording.
+            let repeat_cadence = if self.ptt {
+                REPEAT_TIMEOUT
+            } else {
+                AUTOREPEAT_GAP
+            };
+            if gap.is_some_and(|g| g <= repeat_cadence) {
+                self.seen_repeat = true;
+                if !self.ptt && !self.consumed {
+                    self.ptt = true;
+                    self.prev_press = None;
+                    return Some(GestureAction::StartPushToTalk);
+                }
+                return None;
+            }
+            if self.ptt {
+                // An isolated Press long after the hold began: the hold was a
+                // phantom — its Release was swallowed before any repeat arrived
+                // (a quick tap misread as a hold). End it so dictation can't
+                // stay stuck recording, and let this press open a fresh episode.
+                self.ptt = false;
+                self.consumed = false;
+                self.seen_repeat = false;
+                self.down_since = Some(now);
+                self.prev_press = Some(now);
+                return Some(GestureAction::StopPushToTalk);
+            }
+            // A quick tap whose Release was dropped and that never auto-repeated:
+            // recover and read this as a fresh press — otherwise the second tap
+            // of a double-press is swallowed and live can never be toggled (and
+            // the lone first tap is misread as a stuck push-to-talk).
             self.down = false;
         }
         self.seen_repeat = false; // fresh key-down episode
@@ -2454,19 +2613,290 @@ mod gesture_tests {
     }
 }
 
+/// End-to-end simulations of the key-event streams real terminal setups deliver
+/// for the dictation key, run against the gesture recognizer exactly as the app
+/// does: every key event plus a 25 ms tick cadence (denser than the app's 100 ms
+/// poll, so no threshold is missed by quantization). Each test encodes one
+/// terminal/multiplexer personality:
+///
+/// - **Native Kitty protocol** (Kitty, Ghostty, WezTerm, foot): Press + Repeat
+///   while held + Release, capability query answers "yes".
+/// - **Lying capability query** (some Ghostty setups): same events, but the
+///   startup query said "no" — support is only proven mid-gesture.
+/// - **Legacy native** (macOS Terminal.app, iTerm2 default): Press only; a held
+///   key auto-repeats as more Presses. Query answers "no".
+/// - **tmux/screen over a Kitty terminal**: query may answer "yes" while
+///   Releases (and often Repeats) are not forwarded — held keys arrive as
+///   legacy auto-repeat Presses.
+/// - **macOS F5 interception**: the key-down reaches the app but macOS eats the
+///   key-up for its own Dictation feature, so a Release never arrives.
+#[cfg(test)]
+mod terminal_scenario_tests {
+    use super::*;
+
+    const TICK_MS: u64 = 25;
+
+    /// Drives a `GestureState` with a scripted event stream, ticking between
+    /// events like the real event loop, and records every emitted action.
+    struct Sim {
+        g: GestureState,
+        t0: Instant,
+        clock_ms: u64,
+        actions: Vec<(u64, GestureAction)>,
+    }
+
+    impl Sim {
+        /// `release_seed` mirrors what `supports_keyboard_enhancement()` told
+        /// the app at startup for this terminal.
+        fn new(release_seed: bool) -> Self {
+            Sim {
+                g: GestureState::new((KeyCode::F(5), KeyModifiers::NONE), release_seed),
+                t0: Instant::now(),
+                clock_ms: 0,
+                actions: Vec::new(),
+            }
+        }
+
+        fn at(&self, ms: u64) -> Instant {
+            self.t0 + Duration::from_millis(ms)
+        }
+
+        /// Advance the clock to `ms`, running ticks on the way (like the app's
+        /// poll loop does between key events).
+        fn run_to(&mut self, ms: u64) {
+            while self.clock_ms + TICK_MS <= ms {
+                self.clock_ms += TICK_MS;
+                let now = self.at(self.clock_ms);
+                if let Some(a) = self.g.on_tick(now) {
+                    self.actions.push((self.clock_ms, a));
+                }
+            }
+        }
+
+        fn key(&mut self, kind: KeyEventKind, ms: u64) {
+            self.run_to(ms);
+            self.clock_ms = ms;
+            if let Some(a) = self.g.on_key(kind, self.at(ms)) {
+                self.actions.push((ms, a));
+            }
+        }
+
+        fn kinds(&self) -> Vec<GestureAction> {
+            self.actions.iter().map(|(_, a)| *a).collect()
+        }
+    }
+
+    use GestureAction::*;
+    use KeyEventKind::*;
+
+    // ---- native Kitty-protocol terminals (Ghostty, Kitty, WezTerm) ---------
+
+    #[test]
+    fn kitty_native_hold_with_repeats_is_one_ptt_session() {
+        let mut s = Sim::new(true);
+        s.key(Press, 0);
+        // OS initial delay, then repeats stream while held.
+        for ms in (500..1500).step_by(50) {
+            s.key(Repeat, ms);
+        }
+        s.key(Release, 1500);
+        s.run_to(2500);
+        assert_eq!(s.kinds(), vec![StartPushToTalk, StopPushToTalk]);
+        // PTT started at the hold threshold, not at the first repeat.
+        assert!(s.actions[0].0 <= 350, "start late: {:?}", s.actions);
+        assert_eq!(s.actions[1].0, 1500, "stop must ride the real Release");
+    }
+
+    #[test]
+    fn kitty_native_double_tap_toggles_live_then_single_tap_ends_it() {
+        let mut s = Sim::new(true);
+        s.key(Press, 0);
+        s.key(Release, 60);
+        s.key(Press, 250);
+        assert_eq!(s.kinds(), vec![ToggleLive]);
+        s.key(Release, 320);
+        // Worker confirms live; a single tap later must end the session.
+        s.g.set_live_active(true);
+        s.key(Press, 2000);
+        s.key(Release, 2070);
+        s.run_to(3000);
+        assert_eq!(s.kinds(), vec![ToggleLive, ToggleLive]);
+    }
+
+    // ---- Kitty terminal whose startup capability query wrongly said "no" ---
+
+    #[test]
+    fn lying_query_first_hold_still_starts_push_to_talk() {
+        // Seeded into fallback mode, but the terminal really sends Repeats and
+        // Releases. The FIRST gesture after launch is a hold — the first Repeat
+        // must prove support, migrate the episode, and start PTT.
+        let mut s = Sim::new(false);
+        s.key(Press, 0);
+        for ms in (350..900).step_by(50) {
+            s.key(Repeat, ms);
+        }
+        s.key(Release, 900);
+        s.run_to(1500);
+        assert_eq!(s.kinds(), vec![StartPushToTalk, StopPushToTalk]);
+        assert_eq!(s.actions[1].0, 900);
+    }
+
+    #[test]
+    fn lying_query_hold_survives_slow_initial_repeat_delay() {
+        // macOS default "Delay Until Repeat" (~500ms) outlasts the fallback
+        // path's REPEAT_TIMEOUT, so the press gets timed out in fallback before
+        // the first Repeat proves Kitty support. The Repeat itself must restore
+        // the down state (the key is evidently held) so the hold still works.
+        let mut s = Sim::new(false);
+        s.key(Press, 0);
+        for ms in (600..1200).step_by(50) {
+            s.key(Repeat, ms);
+        }
+        s.key(Release, 1200);
+        s.run_to(1800);
+        assert_eq!(s.kinds(), vec![StartPushToTalk, StopPushToTalk]);
+        assert_eq!(s.actions[1].0, 1200);
+    }
+
+    #[test]
+    fn lying_query_first_double_tap_still_toggles_live() {
+        // First gesture after launch is a double-tap. The Release of the first
+        // tap proves support mid-gesture; the un-partnered fallback tap must
+        // carry over as the double-press anchor.
+        let mut s = Sim::new(false);
+        s.key(Press, 0);
+        s.key(Release, 60);
+        s.key(Press, 250);
+        assert_eq!(s.kinds(), vec![ToggleLive]);
+    }
+
+    #[test]
+    fn lying_query_quick_tap_stays_inert() {
+        let mut s = Sim::new(false);
+        s.key(Press, 0);
+        s.key(Release, 80);
+        s.run_to(1500);
+        assert_eq!(s.kinds(), vec![]);
+    }
+
+    // ---- legacy native terminals (macOS Terminal.app): Press only ----------
+
+    #[test]
+    fn legacy_terminal_hold_via_autorepeat_presses() {
+        let mut s = Sim::new(false);
+        s.key(Press, 0);
+        for ms in (400..1200).step_by(50) {
+            s.key(Press, ms); // OS auto-repeat delivered as plain Presses
+        }
+        s.run_to(2200);
+        assert_eq!(s.kinds(), vec![StartPushToTalk, StopPushToTalk]);
+    }
+
+    #[test]
+    fn legacy_terminal_double_tap_toggles_live() {
+        let mut s = Sim::new(false);
+        s.key(Press, 0);
+        s.key(Press, 220);
+        s.run_to(500); // TAP_CONFIRM elapses with no burst
+        assert_eq!(s.kinds(), vec![ToggleLive]);
+    }
+
+    // ---- tmux/screen: query says "yes" but events are legacy ---------------
+
+    #[test]
+    fn tmux_hold_slow_initial_delay_no_toggle_storm() {
+        // Kitty mode believed active, but a held key arrives as auto-repeat
+        // Presses (no Repeat/Release). Initial delay > HOLD_THRESHOLD: the tick
+        // starts PTT first; the repeat presses must be read as repeats — not as
+        // a stream of double-presses toggling live on and off.
+        let mut s = Sim::new(true);
+        s.key(Press, 0);
+        for ms in (380..1400).step_by(50) {
+            s.key(Press, ms);
+        }
+        s.run_to(2400);
+        assert_eq!(s.kinds(), vec![StartPushToTalk, StopPushToTalk]);
+        // The stop comes from the repeat-gap net after presses cease.
+        assert!(s.actions[1].0 >= 1350 && s.actions[1].0 <= 1900, "{:?}", s.actions);
+    }
+
+    #[test]
+    fn tmux_hold_fast_initial_delay_no_toggle_storm() {
+        // Initial delay shorter than AUTOREPEAT_GAP: the burst itself reveals
+        // the hold before the tick threshold.
+        let mut s = Sim::new(true);
+        s.key(Press, 0);
+        for ms in (80..900).step_by(80) {
+            s.key(Press, ms);
+        }
+        s.run_to(1900);
+        assert_eq!(s.kinds(), vec![StartPushToTalk, StopPushToTalk]);
+    }
+
+    #[test]
+    fn tmux_double_tap_toggles_live_despite_dropped_releases() {
+        let mut s = Sim::new(true);
+        s.key(Press, 0);
+        s.key(Press, 200);
+        assert_eq!(s.kinds(), vec![ToggleLive]);
+        // And once live is confirmed, a single press still ends the session.
+        s.g.set_live_active(true);
+        s.key(Press, 2000);
+        s.run_to(3000);
+        assert_eq!(s.kinds(), vec![ToggleLive, ToggleLive]);
+    }
+
+    // ---- macOS eating the F5 key-up (system Dictation) ---------------------
+
+    #[test]
+    fn eaten_keyup_tap_cannot_stay_stuck_recording() {
+        // A quick tap whose Release is swallowed before any repeat: the hold
+        // threshold misreads it as PTT (nothing distinguishes it from a real
+        // hold), but the NEXT press must end the phantom instead of being
+        // ignored — previously this recorded forever.
+        let mut s = Sim::new(true);
+        s.key(Press, 0);
+        s.run_to(1200); // phantom PTT starts at the hold threshold
+        assert_eq!(s.kinds(), vec![StartPushToTalk]);
+        s.key(Press, 1500); // user taps again to unstick it
+        assert_eq!(s.kinds(), vec![StartPushToTalk, StopPushToTalk]);
+        // ...and a quick second tap after the recovery reads as a double-press.
+        s.key(Press, 1750);
+        assert_eq!(
+            s.kinds(),
+            vec![StartPushToTalk, StopPushToTalk, ToggleLive]
+        );
+    }
+
+    #[test]
+    fn eaten_keyup_real_hold_still_ends_via_repeat_gap() {
+        // A genuine hold with repeats whose final Release is eaten: the
+        // existing repeat-gap net must still end it (regression guard).
+        let mut s = Sim::new(true);
+        s.key(Press, 0);
+        for ms in (500..1000).step_by(50) {
+            s.key(Repeat, ms);
+        }
+        s.run_to(2000); // no Release ever arrives
+        assert_eq!(s.kinds(), vec![StartPushToTalk, StopPushToTalk]);
+    }
+}
+
 #[cfg(test)]
 mod dictation_key_tests {
     use super::*;
     use crate::storage::Store;
 
     fn app_with_dictation_key(key: &str) -> App {
-        let dir = std::env::temp_dir().join(format!("ant-dk-{}", uuid::Uuid::new_v4()));
-        let store = Store::new(dir).unwrap();
+        let dir = crate::testutil::TempDir::new("ant-dk");
+        let store = Store::new(dir.to_path_buf()).unwrap();
         let cfg = Config {
             dictation_key: key.to_string(),
             ..Config::default()
         };
-        App::new(cfg, store)
+        let mut app = App::new(cfg, store);
+        app.test_temp_guard = Some(dir);
+        app
     }
 
     /// The gesture recognizer must bind whatever `dictation_key` the config sets —
@@ -2486,6 +2916,137 @@ mod dictation_key_tests {
         assert!(!app
             .gesture
             .matches(&KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE)));
+    }
+
+    /// A Repeat or Release of ANY key (here an ordinary letter) proves the
+    /// Kitty protocol and upgrades the recognizer out of fallback mode.
+    #[test]
+    fn any_repeat_or_release_upgrades_release_support() {
+        for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
+            let mut app = app_with_dictation_key("F5");
+            app.set_release_supported(false);
+            assert!(!app.gesture.release_supported);
+            let mut ev = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
+            ev.kind = kind;
+            app.on_key_event(ev);
+            assert!(
+                app.gesture.release_supported,
+                "{kind:?} must prove Kitty support"
+            );
+        }
+    }
+
+    /// The dictation key only drives the gesture recognizer in the editor with
+    /// no modal open — on the list screen it must leave the gesture untouched.
+    #[test]
+    fn dictation_key_is_scoped_to_the_editor() {
+        let mut app = app_with_dictation_key("F5");
+        let f5 = KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE);
+        app.on_key_event(f5); // list screen
+        assert!(!app.gesture.down, "gesture engaged outside the editor");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+        assert!(matches!(app.screen, Screen::Editor));
+        app.on_key_event(f5); // editor: a single Press arms the gesture
+        assert!(app.gesture.down, "gesture must engage in the editor");
+    }
+
+    /// Ctrl+C/Ctrl+Q normally quit outright, but a user who has rebound
+    /// dictation onto that same combo must keep it — the quit intercept has to
+    /// step aside rather than swallow their custom binding.
+    #[test]
+    fn quit_combo_is_not_stolen_when_rebound_to_dictation() {
+        let mut app = app_with_dictation_key("ctrl+c");
+        app.on_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE)); // -> editor
+        assert!(matches!(app.screen, Screen::Editor));
+
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        app.on_key_event(ctrl_c);
+        assert!(
+            app.gesture.down,
+            "the rebound combo must still drive dictation"
+        );
+        assert!(!app.should_quit, "a rebound combo must not also quit");
+    }
+}
+
+#[cfg(test)]
+mod refine_save_tests {
+    use super::*;
+    use crate::storage::Store;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::mpsc;
+
+    #[test]
+    fn failed_save_after_refine_keeps_buffer_dirty() {
+        let dir = crate::testutil::TempDir::new("ant-refine-save");
+        let store = Store::new(dir.to_path_buf()).unwrap();
+        let mut app = App::new(Config::default(), store);
+        app.new_note();
+        app.textarea.insert_str("hello");
+
+        // Make the notes directory unwritable so the post-refine save fails.
+        let mut perms = std::fs::metadata(&dir).unwrap().permissions();
+        perms.set_mode(0o500);
+        std::fs::set_permissions(&dir, perms).unwrap();
+
+        let (tx, rx) = mpsc::channel();
+        tx.send(RefineMsg::Done("refined text".to_string())).unwrap();
+        app.refine_rx = Some(rx);
+        app.poll_refine();
+
+        assert!(
+            app.dirty,
+            "buffer must stay dirty when the post-refine save fails, so autosave retries"
+        );
+        assert!(matches!(app.refine_status, RefineStatus::Error));
+
+        // Restore write permission (also needed so the temp dir can be cleaned up)
+        // and confirm a later successful save clears dirty as normal.
+        let mut perms = std::fs::metadata(&dir).unwrap().permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&dir, perms).unwrap();
+        app.test_temp_guard = Some(dir);
+        app.autosave();
+        assert!(!app.dirty, "a subsequent successful save must clear dirty");
+    }
+
+    #[test]
+    fn delete_selected_surfaces_fs_errors_instead_of_reporting_success() {
+        let dir = crate::testutil::TempDir::new("ant-delete");
+        let store = Store::new(dir.to_path_buf()).unwrap();
+        let mut app = App::new(Config::default(), store);
+
+        app.new_note();
+        app.textarea.insert_str("hello");
+        app.dirty = true;
+        app.leave_editor();
+        assert_eq!(app.notes.len(), 1);
+
+        // Removing a file requires write permission on its directory.
+        let mut perms = std::fs::metadata(&dir).unwrap().permissions();
+        perms.set_mode(0o500);
+        std::fs::set_permissions(&dir, perms).unwrap();
+
+        app.selected = 0;
+        app.delete_selected();
+
+        // Restore write permission before asserting, so a failure doesn't leak
+        // an unremovable temp directory.
+        let mut perms = std::fs::metadata(&dir).unwrap().permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&dir, perms).unwrap();
+        app.test_temp_guard = Some(dir);
+
+        assert!(
+            matches!(app.modal, Modal::Error(_)),
+            "a failed delete must surface an error, not report success"
+        );
+        assert_eq!(
+            app.notes.len(),
+            1,
+            "the note must still be listed since the delete failed"
+        );
     }
 }
 

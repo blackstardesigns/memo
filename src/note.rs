@@ -86,9 +86,13 @@ pub fn parse(text: &str) -> Result<(Meta, String)> {
         let meta: Meta = serde_yaml::from_str(&rest[..end]).context("parsing frontmatter")?;
         return Ok((meta, rest[end + 5..].to_string()));
     }
-    // Frontmatter terminator at end of file (no trailing body).
-    if let Some(end) = rest.find("\n---") {
-        let meta: Meta = serde_yaml::from_str(&rest[..end]).context("parsing frontmatter")?;
+    // Frontmatter terminator at end of file (no trailing body). The terminator
+    // must be the whole final line — `rest.find("\n---")` would also match a
+    // `\n---` that merely starts a line followed by more text (e.g. a
+    // hand-edited file with `\n---some text` and no real `\n---\n`
+    // terminator anywhere), silently swallowing that text into an empty body.
+    if let Some(meta_str) = rest.strip_suffix("\n---") {
+        let meta: Meta = serde_yaml::from_str(meta_str).context("parsing frontmatter")?;
         return Ok((meta, String::new()));
     }
     anyhow::bail!("note file frontmatter is not terminated by `---`")
@@ -171,6 +175,28 @@ mod tests {
     #[test]
     fn parse_rejects_missing_frontmatter() {
         assert!(parse("just some text").is_err());
+    }
+
+    #[test]
+    fn parse_does_not_swallow_body_text_after_an_unterminated_dash_line() {
+        let n = Note::new();
+        let yaml = serde_yaml::to_string(&n.meta).unwrap();
+        // A hand-edited file whose frontmatter is followed by "---some text" on
+        // the same line as the second `---`, with no real `\n---\n` terminator
+        // anywhere. Must not silently parse to an empty body, discarding
+        // "some text after dashes" — with no real terminator, this must fail
+        // instead of guessing.
+        let text = format!("---\n{yaml}---some text after dashes");
+        assert!(parse(&text).is_err());
+    }
+
+    #[test]
+    fn parse_still_accepts_a_real_end_of_file_terminator_with_no_body() {
+        let n = Note::new();
+        let yaml = serde_yaml::to_string(&n.meta).unwrap();
+        let text = format!("---\n{yaml}---");
+        let (_, body) = parse(&text).unwrap();
+        assert_eq!(body, "");
     }
 
     #[test]

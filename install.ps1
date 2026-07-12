@@ -3,6 +3,9 @@
 # One-line install (run in PowerShell):
 #   irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex
 #
+# To install the latest pre-release (rc / alpha / beta):
+#   $env:MEMO_INSTALL_PRE = '1'; irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex
+#
 # What it does:
 #   1. Downloads the latest prebuilt memo.exe from GitHub Releases.
 #   2. Installs it to %LOCALAPPDATA%\Programs\memo (no administrator rights needed).
@@ -77,7 +80,9 @@ Show-Banner
 Write-Info 'A keyboard-driven note-taker that refines your notes with a local AI.'
 Write-Info 'Target: Windows (x86_64) — AI refinement runs through Ollama.'
 Write-Host ''
-if (-not (Confirm-Yes 'Ready to install memo?')) {
+# Interactive: default No ([y/N]) so Enter alone doesn't install.
+# Non-interactive (CI, no console): proceed, matching install.sh.
+if ([Environment]::UserInteractive -and -not (Confirm-Yes 'Ready to install memo?' $false)) {
     Write-Info 'Cancelled — nothing was changed.'
     exit 0
 }
@@ -90,12 +95,28 @@ if ($cpuArch -ne 'X64') {
 }
 
 # ── resolve latest release version ───────────────────────────────────────────
+# `releases/latest` only ever returns a stable release (GitHub excludes
+# pre-releases), so fall back to the newest release of any kind when there is
+# no stable one yet. Set $env:MEMO_INSTALL_PRE = '1' to prefer the newest
+# pre-release outright (the equivalent of install.sh --pre).
 Write-Info 'Checking for latest release...'
-try {
-    $latest  = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -UseBasicParsing
-    $Version = $latest.tag_name
-} catch {
-    Write-Fatal "Could not fetch latest release from GitHub: $_"
+$Version = $null
+if ($env:MEMO_INSTALL_PRE -ne '1') {
+    try {
+        $latest  = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -UseBasicParsing
+        $Version = $latest.tag_name
+    } catch { }
+}
+if (-not $Version) {
+    try {
+        $releases = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases?per_page=1" -UseBasicParsing)
+        if ($releases.Count -gt 0) {
+            $Version = $releases[0].tag_name
+            if ($releases[0].prerelease) { Write-Warn "No stable release yet — installing pre-release $Version." }
+        }
+    } catch {
+        Write-Fatal "Could not fetch latest release from GitHub: $_"
+    }
 }
 if (-not $Version) { Write-Fatal 'Could not determine latest release version.' }
 

@@ -3,6 +3,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Padding, Paragraph};
 use ratatui::Frame;
+use unicode_width::UnicodeWidthChar;
 
 const MATH_COLOR: Color = Color::Cyan;
 
@@ -183,12 +184,19 @@ fn wrap_lines(lines: &[String], cur_row: usize, cur_col: usize, width: usize) ->
     for (li, line) in lines.iter().enumerate() {
         let base = rows.len();
         let segs = wrap_one(line, width);
-        if li == cur_row {
-            let (dr, dc) = locate(&segs, cur_col);
-            cursor_row = base + dr;
-            cursor_col = dc;
-        }
         let chars: Vec<char> = line.chars().collect();
+        if li == cur_row {
+            let (dr, char_off) = locate(&segs, cur_col);
+            cursor_row = base + dr;
+            let seg_start = segs[dr].0;
+            // Convert the char offset within this row to a display-column
+            // offset: a wide character (CJK, emoji) must advance the terminal
+            // cursor by its actual cell width, not by 1.
+            cursor_col = chars[seg_start..seg_start + char_off]
+                .iter()
+                .map(|&c| c.width().unwrap_or(0))
+                .sum();
+        }
         for &(start, len) in &segs {
             rows.push(chars[start..start + len].iter().collect());
         }
@@ -204,7 +212,8 @@ fn wrap_lines(lines: &[String], cur_row: usize, cur_col: usize, width: usize) ->
 }
 
 /// Split one logical line into `(start, len)` character segments no wider than
-/// `width`, preferring to break after a space. Every character is covered once.
+/// `width` display columns (not character count — a wide CJK/emoji char counts
+/// as 2), preferring to break after a space. Every character is covered once.
 fn wrap_one(line: &str, width: usize) -> Vec<(usize, usize)> {
     let chars: Vec<char> = line.chars().collect();
     let n = chars.len();
@@ -214,15 +223,23 @@ fn wrap_one(line: &str, width: usize) -> Vec<(usize, usize)> {
     let mut segs = Vec::new();
     let mut start = 0;
     while start < n {
-        let mut end = (start + width).min(n);
+        // Advance while the accumulated display width still fits; always take
+        // at least one char even if it alone overflows `width`.
+        let mut w = 0usize;
+        let mut end = start;
+        while end < n {
+            let cw = chars[end].width().unwrap_or(0);
+            if w + cw > width && end > start {
+                break;
+            }
+            w += cw;
+            end += 1;
+        }
         if end < n {
             if let Some(sp) = (start..end).rev().find(|&i| chars[i] == ' ') {
                 // Break just after the space (keeps it on the current row).
                 end = sp + 1;
             }
-        }
-        if end == start {
-            end = (start + width).min(n); // a word longer than the width
         }
         segs.push((start, end - start));
         start = end;
@@ -356,7 +373,7 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     // spinner) takes priority over the refine status while dictation is active.
     let right = match app.dictation_status() {
         DictationStatus::Listening | DictationStatus::Live => {
-            Some((format!("{} ● LISTENING", app.spinner()), Color::Red))
+            Some((format!("{} ● Listening", app.spinner()), Color::Red))
         }
         DictationStatus::Transcribing => {
             Some((format!("{} Transcribing", app.spinner()), Color::Red))
@@ -366,7 +383,7 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
             RefineStatus::Refining => {
                 Some((format!("{} Refining", app.spinner()), app.theme.accent))
             }
-            RefineStatus::Done => Some(("Done".to_string(), app.theme.status)),
+            RefineStatus::Done => Some(("Done ✓".to_string(), app.theme.status)),
             RefineStatus::Error => Some(("Error".to_string(), Color::Red)),
         },
     };
@@ -380,7 +397,7 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     } else if app.dictation_status() == DictationStatus::Preparing {
         format!("{} Preparing dictation for first use…", app.spinner())
     } else if app.dictation_status() == DictationStatus::Loading {
-        "⏳ Loading speech model…".to_string()
+        "⏳ Loading dictation model…".to_string()
     } else {
         String::new()
     };
@@ -427,6 +444,26 @@ mod tests {
         assert_eq!(w.rows, vec!["hello ", "world", "", "end"]);
         assert_eq!(w.cursor_row, 1);
         assert_eq!(w.cursor_col, 5);
+    }
+
+    #[test]
+    fn wraps_by_display_width_not_char_count_for_wide_characters() {
+        // Six CJK characters, each 2 cells wide = 12 columns. At a width of 10
+        // columns only 5 characters (10 columns) fit on the first row — wrapping
+        // by char count would wrongly fit all 6 (mistaking it for 6 columns).
+        let r = rows(&["你好世界你好"], 10);
+        assert_eq!(r[0], "你好世界你");
+        assert_eq!(r[1], "好");
+    }
+
+    #[test]
+    fn cursor_col_is_a_display_column_not_a_char_index_for_wide_characters() {
+        // Cursor after "你" (1 char, 2 columns) + "a" (1 char, 1 column) = char
+        // index 2, but display column 3 — the terminal cursor must land at 3,
+        // not at the char index 2, or it would sit one cell too far left.
+        let owned = vec!["你a".to_string()];
+        let w = wrap_lines(&owned, 0, 2, 20);
+        assert_eq!(w.cursor_col, 3);
     }
 
     #[test]

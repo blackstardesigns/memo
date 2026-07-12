@@ -323,7 +323,7 @@ impl Worker {
                 // status. When the model is absent, emit Preparing (visible spinner
                 // in the editor footer) so the user knows a download is in progress.
                 // Use silent=true so ensure_transcriber doesn't also send Loading.
-                let needs_download = self.model_path.as_ref().map_or(true, |p| !p.exists());
+                let needs_download = self.model_path.as_ref().is_none_or(|p| !p.exists());
                 if needs_download {
                     self.send_status(DictationStatus::Preparing);
                 }
@@ -615,25 +615,68 @@ fn clean_transcript(text: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// `model` is interpolated into both the download URL and the cache filename
+/// (`ggml-{model}.bin`); reject anything that could escape the cache directory
+/// (e.g. a config value containing `/` or `..`).
+fn is_valid_model_name(model: &str) -> bool {
+    !model.is_empty()
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// A completed HTTP response with a `Content-Length` must match the bytes
+/// actually written to disk — otherwise a truncated-but-completed body (or a
+/// CDN error page swapped in mid-download) gets renamed into place as if it
+/// were a valid model.
+fn check_download_complete(written: u64, expected_len: Option<u64>) -> Result<()> {
+    if let Some(expected) = expected_len {
+        if written != expected {
+            anyhow::bail!(
+                "speech model download incomplete: got {written} bytes, expected {expected}"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Download the GGML model to `path` if it isn't already present.
 fn ensure_model(path: &Path, model: &str) -> Result<()> {
     if path.exists() {
         return Ok(());
+    }
+    if !is_valid_model_name(model) {
+        anyhow::bail!("invalid dictation_model {model:?}: only letters, digits, '.', '_', '-' are allowed");
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("creating model directory {}", parent.display()))?;
     }
     let url = format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{model}.bin");
-    let resp = ureq::get(&url)
+    // A stalled connection must not hang the dictation worker forever — it's the
+    // only thread that ever handles dictation commands for the rest of the session.
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(120))
+        .build();
+    let resp = agent
+        .get(&url)
         .call()
         .with_context(|| format!("downloading speech model from {url}"))?;
+    let expected_len: Option<u64> = resp
+        .header("Content-Length")
+        .and_then(|s| s.parse::<u64>().ok());
 
     // Write to a temp file then rename, so an interrupted download can't leave a
     // truncated model that looks valid on the next run.
     let tmp = path.with_extension("bin.partial");
     let mut file = fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
-    std::io::copy(&mut resp.into_reader(), &mut file).context("writing speech model to disk")?;
+    let written =
+        std::io::copy(&mut resp.into_reader(), &mut file).context("writing speech model to disk")?;
+    if let Err(e) = check_download_complete(written, expected_len) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
     file.sync_all().ok();
     fs::rename(&tmp, path).with_context(|| format!("finalizing model at {}", path.display()))?;
     Ok(())
@@ -681,6 +724,31 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn is_valid_model_name_rejects_path_traversal_and_separators() {
+        assert!(is_valid_model_name("base.en"));
+        assert!(is_valid_model_name("large-v3"));
+        assert!(!is_valid_model_name("../../etc/passwd"));
+        assert!(!is_valid_model_name("base/en"));
+        assert!(!is_valid_model_name(""));
+    }
+
+    #[test]
+    fn check_download_complete_flags_truncated_body() {
+        assert!(check_download_complete(100, Some(100)).is_ok());
+        assert!(check_download_complete(100, None).is_ok());
+        assert!(check_download_complete(50, Some(100)).is_err());
+    }
+
+    #[test]
+    fn ensure_model_rejects_invalid_model_name_without_hitting_network() {
+        let dir = crate::testutil::TempDir::new("ant-model");
+        let path = dir.join("ggml-evil.bin");
+        let err = ensure_model(&path, "../evil").unwrap_err();
+        assert!(format!("{err:#}").contains("invalid dictation_model"));
+        assert!(!path.exists());
     }
 
     #[test]

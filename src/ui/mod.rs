@@ -3,6 +3,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{App, Screen};
 use crate::theme::ResolvedTheme;
@@ -15,8 +16,10 @@ mod modal;
 /// Draw the whole UI for the current frame.
 pub fn draw(f: &mut Frame, app: &mut App) {
     // When open, the drawer takes a fixed-width column on the left and the active
-    // screen renders in what remains.
-    let main = if app.drawer_open {
+    // screen renders in what remains. It's list-only: opening a note (from the
+    // list or from the drawer itself) switches to the editor without closing the
+    // drawer, so gate on screen here rather than relying on that state.
+    let main = if app.drawer_open && app.screen == Screen::List {
         let cols = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Length(drawer::DRAWER_W), Constraint::Min(0)])
@@ -97,16 +100,47 @@ pub fn centered_rect(px: u16, py: u16, area: Rect) -> Rect {
         .split(vertical[1])[1]
 }
 
-/// Truncate to `max` characters, appending an ellipsis when shortened.
+/// Truncate to `max` display columns, appending an ellipsis when shortened.
+/// Measured in terminal cell width (not char count), so a wide character
+/// (CJK, emoji — 2 cells) can't make the result overflow its tile.
 pub fn truncate(s: &str, max: usize) -> String {
     if max == 0 {
         return String::new();
     }
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() <= max {
-        s.to_string()
-    } else {
-        let kept: String = chars.into_iter().take(max.saturating_sub(1)).collect();
-        format!("{kept}…")
+    if s.width() <= max {
+        return s.to_string();
+    }
+    let budget = max.saturating_sub(1); // leave room for the ellipsis
+    let mut kept = String::new();
+    let mut w = 0usize;
+    for c in s.chars() {
+        let cw = c.width().unwrap_or(0);
+        if w + cw > budget {
+            break;
+        }
+        kept.push(c);
+        w += cw;
+    }
+    format!("{kept}…")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncate_leaves_short_strings_untouched() {
+        assert_eq!(truncate("hello", 10), "hello");
+        assert_eq!(truncate("hello", 5), "hello");
+    }
+
+    #[test]
+    fn truncate_counts_display_columns_not_chars_for_wide_characters() {
+        // 4 CJK chars = 8 columns. A char-count truncate to "max=5" would keep
+        // all 4 chars (4 <= 5) and overflow to 8 columns; a width-aware one
+        // must keep only 2 (4 columns) plus the ellipsis, fitting in 5.
+        let out = truncate("你好世界", 5);
+        assert_eq!(out, "你好…");
+        assert!(out.width() <= 5);
     }
 }

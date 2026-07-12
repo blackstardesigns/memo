@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 
-use crate::config::Config;
+use crate::config::{self, Config};
 
 /// Upper bound on the model-server response we'll read into memory, so a hostile
 /// or buggy server pointed at by `base_url` can't OOM the process.
@@ -113,9 +113,16 @@ fn refine_blocking(
         Ok(resp) => resp,
         Err(ureq::Error::Status(code, resp)) => {
             let detail = resp.into_string().unwrap_or_default();
-            bail!("server returned HTTP {code}: {}", detail.trim());
+            bail!(
+                "The AI server at {url} returned an error (HTTP {code}). Try `memo setup` to reconfigure.\n\n{}",
+                detail.trim()
+            );
         }
-        Err(e) => return Err(anyhow!("could not reach the model server at {url}: {e}")),
+        Err(e) => {
+            return Err(anyhow!(
+                "Couldn't reach the AI server at {url}. Is it running? Try `memo setup` to reconfigure.\n\n{e}"
+            ))
+        }
     };
 
     // Read at most MAX_RESPONSE_BYTES before parsing, instead of trusting the
@@ -151,7 +158,7 @@ fn key_transport_is_safe(base_url: &str) -> bool {
 /// wait and let the request itself surface any error.
 fn wait_for_server(base_url: &str, timeout: Duration) {
     let host = url_host(base_url);
-    let Some(port) = url_port(base_url) else {
+    let Some(port) = config::url_port(base_url) else {
         return;
     };
     let deadline = Instant::now() + timeout;
@@ -175,20 +182,6 @@ fn tcp_reachable(host: &str, port: u16) -> bool {
             .is_some(),
         Err(_) => false,
     }
-}
-
-/// Extract the port from a URL's authority (mirrors [`url_host`]). `None` when the
-/// URL has no explicit port.
-fn url_port(base_url: &str) -> Option<u16> {
-    let after_scheme = base_url.split("://").nth(1).unwrap_or(base_url);
-    let authority = after_scheme.split('/').next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    // For a bracketed IPv6 literal (`[::1]:8080`) the port follows the `]`.
-    let after_host = match host_port.strip_prefix('[') {
-        Some(rest) => rest.split(']').nth(1).unwrap_or(""),
-        None => host_port,
-    };
-    after_host.rsplit(':').next()?.parse::<u16>().ok()
 }
 
 /// Extract the host from a URL's authority, dropping scheme, userinfo and port.
@@ -307,18 +300,7 @@ mod tests {
         // Nothing is listening on this port.
         let err = refine_blocking("http://127.0.0.1:1/v1", "m", "", "p", 0.3, 64, 2, &[], "x")
             .unwrap_err();
-        assert!(format!("{err:#}").contains("could not reach"));
-    }
-
-    #[test]
-    fn parses_port_for_readiness_wait() {
-        assert_eq!(url_port("http://localhost:8080/v1"), Some(8080));
-        assert_eq!(url_port("http://127.0.0.1:11434/v1"), Some(11434));
-        assert_eq!(url_port("https://user:pw@host:9000/v1"), Some(9000));
-        assert_eq!(url_port("http://[::1]:8080/v1"), Some(8080));
-        // No explicit port: nothing to wait on, so the request is sent straight away.
-        assert_eq!(url_port("http://localhost/v1"), None);
-        assert_eq!(url_port("http://[::1]/v1"), None);
+        assert!(format!("{err:#}").contains("Couldn't reach"));
     }
 
     #[test]

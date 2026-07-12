@@ -44,7 +44,7 @@ impl ManagedServer {
         if !cfg.auto_start_server {
             return Ok(None);
         }
-        let port = port_from_base_url(&cfg.base_url).unwrap_or(default_port(cfg.provider));
+        let port = config::url_port(&cfg.base_url).unwrap_or(default_port(cfg.provider));
 
         // Re-attach to a server we left running in a previous session so we can
         // shut it down now instead of orphaning it. Only adopt the PID if a live
@@ -86,7 +86,7 @@ impl ManagedServer {
                 }
             };
             bail!(
-                "the {} server exited immediately ({status}).\n\n{hint}\n\n\
+                "the {} AI server exited immediately ({status}).\n\n{hint}\n\n\
                  Recent server log ({}):\n{}",
                 cfg.provider.label(),
                 log_path().display(),
@@ -105,12 +105,7 @@ impl ManagedServer {
     /// force it (SIGKILL). Reaps an owned child and clears the pid file.
     fn shutdown(&mut self) {
         term_group(self.pid);
-        for _ in 0..40 {
-            if self.exited() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        self.wait_for_graceful_exit(cfg!(unix));
         if !self.exited() {
             kill_group(self.pid);
             if let Some(child) = self.child.as_mut() {
@@ -121,6 +116,24 @@ impl ManagedServer {
             let _ = child.wait();
         }
         let _ = fs::remove_file(pidfile_path());
+    }
+
+    /// Poll for up to 2s for the process to exit on its own after `term_group`.
+    /// `is_unix` is passed in (rather than checked via `cfg!` inline) so the
+    /// skip-on-non-unix behavior can be exercised from a unix test host: on
+    /// non-unix, `term_group` is a no-op (no process-group signalling), so
+    /// waiting here could never observe a graceful exit — it would just burn
+    /// the full 2s before falling through to the hard kill regardless.
+    fn wait_for_graceful_exit(&mut self, is_unix: bool) {
+        if !is_unix {
+            return;
+        }
+        for _ in 0..40 {
+            if self.exited() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// Whether the server has exited. Uses the child handle when we own it (which
@@ -334,17 +347,32 @@ fn process_alive(_pid: u32) -> bool {
 // PID for something unrelated. Before adopting (and later signalling) a PID, we
 // confirm the running process's command line looks like the server we manage.
 
-/// Marker substring identifying our server in a process's command line.
-fn server_marker(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Mlx => "mlx_lm.server",
-        Provider::Ollama => "ollama",
-    }
-}
+/// Marker substring identifying an MLX server in a process's command line.
+/// `mlx_lm.server` is specific enough (a Python module path) that a plain
+/// substring match doesn't risk false positives the way a single bare word
+/// would — unlike Ollama, which needs the stricter check below.
+const MLX_MARKER: &str = "mlx_lm.server";
 
-/// Whether `command` (a process command line) looks like the server we manage.
+/// Whether `command` (a process command line, as reported by `ps`) looks like
+/// the server we manage.
+///
+/// Ollama can't use a plain substring match on "ollama": that would also match
+/// an unrelated process whose command line merely mentions the word, e.g.
+/// `tail -f ollama.log`. Instead require argv[0] to actually be an `ollama`
+/// binary (bare name or full path) followed by the `serve` subcommand, mirroring
+/// exactly how [`build_ollama_command`] invokes it.
 fn command_is_server(command: &str, provider: Provider) -> bool {
-    command.contains(server_marker(provider))
+    match provider {
+        Provider::Mlx => command.contains(MLX_MARKER),
+        Provider::Ollama => {
+            let mut tokens = command.split_whitespace();
+            let program = tokens
+                .next()
+                .and_then(|argv0| argv0.rsplit(['/', '\\']).next())
+                .unwrap_or("");
+            program.eq_ignore_ascii_case("ollama") && tokens.next() == Some("serve")
+        }
+    }
 }
 
 /// True only when a live `pid` looks like our model server, so we never
@@ -385,13 +413,6 @@ fn process_command(_pid: u32) -> Option<String> {
 }
 
 /// Extract the port from a base URL like `http://localhost:8080/v1`.
-fn port_from_base_url(base_url: &str) -> Option<u16> {
-    let after_scheme = base_url.split("://").nth(1).unwrap_or(base_url);
-    let authority = after_scheme.split('/').next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    host_port.rsplit(':').next()?.parse::<u16>().ok()
-}
-
 /// True if something is already accepting connections on `127.0.0.1:port`.
 fn port_is_open(port: u16) -> bool {
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
@@ -424,14 +445,69 @@ mod tests {
     }
 
     #[test]
-    fn parses_port_from_base_url() {
-        assert_eq!(port_from_base_url("http://localhost:8080/v1"), Some(8080));
-        assert_eq!(port_from_base_url("http://127.0.0.1:1234"), Some(1234));
-        assert_eq!(
-            port_from_base_url("https://user:pw@host:9000/v1"),
-            Some(9000)
+    fn ollama_marker_rejects_processes_that_merely_mention_the_word() {
+        // A recycled PID reused by any of these must never be adopted just
+        // because "ollama" appears somewhere in its command line.
+        assert!(!command_is_server("tail -f ollama.log", Provider::Ollama));
+        assert!(!command_is_server(
+            "vim ollama-notes.md",
+            Provider::Ollama
+        ));
+        assert!(!command_is_server(
+            "grep ollama /var/log/syslog",
+            Provider::Ollama
+        ));
+        // A real `ollama serve`, bare or via full path, still matches.
+        assert!(command_is_server("ollama serve", Provider::Ollama));
+        assert!(command_is_server(
+            "/opt/homebrew/bin/ollama serve",
+            Provider::Ollama
+        ));
+        // Any other ollama subcommand is not our managed server process.
+        assert!(!command_is_server("ollama pull llama3.1", Provider::Ollama));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wait_for_graceful_exit_returns_immediately_when_not_unix() {
+        // Simulates the non-unix path: term_group is a no-op there, so this
+        // must not burn the 2s polling window before the caller falls through
+        // to the hard kill.
+        let child = Command::new("sleep").arg("5").spawn().unwrap();
+        let pid = child.id();
+        let mut srv = ManagedServer {
+            pid,
+            child: Some(child),
+        };
+
+        let start = std::time::Instant::now();
+        srv.wait_for_graceful_exit(false);
+        let elapsed = start.elapsed();
+
+        // Clean up the still-running child before asserting, so a failure
+        // doesn't leak the process.
+        if let Some(child) = srv.child.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "wait_for_graceful_exit(false) must return immediately, took {elapsed:?}"
         );
-        assert_eq!(port_from_base_url("http://localhost/v1"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wait_for_graceful_exit_polls_until_the_child_exits() {
+        let child = Command::new("sh").arg("-c").arg("exit 0").spawn().unwrap();
+        let pid = child.id();
+        let mut srv = ManagedServer {
+            pid,
+            child: Some(child),
+        };
+
+        srv.wait_for_graceful_exit(true);
+        assert!(srv.exited(), "a child that already exited must be observed");
     }
 
     #[cfg(unix)]

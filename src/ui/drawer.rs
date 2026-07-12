@@ -58,7 +58,7 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
             header,
             subheader,
             Line::raw(""),
-            Line::from(Span::styled("  (no notes yet)", Style::default().fg(TEXT))),
+            Line::from(Span::styled("  No notes yet", Style::default().fg(TEXT))),
         ]);
         f.render_widget(Paragraph::new(text), inner);
         return;

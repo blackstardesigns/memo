@@ -1,8 +1,8 @@
-use std::io::{self, Stdout};
+use std::io::{self, Stdout, Write};
 use std::time::Duration;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyboardEnhancementFlags,
     PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
@@ -39,12 +39,16 @@ use storage::Store;
 #[command(
     name = "memo",
     version,
-    about = "Terminal AI note-taker that refines notes with a local LLM (MLX or Ollama)"
+    about = "Terminal note-taker with local AI refinement (MLX/Ollama) and offline dictation."
 )]
 struct Cli {
     /// Re-run the local LLM server setup (choose MLX or Ollama) and update the config.
     #[arg(long)]
     setup: bool,
+    /// Print the man page (roff) to stdout and exit. Used by the installer to
+    /// generate memo.1 from this same Cli definition; not for interactive use.
+    #[arg(long, hide = true)]
+    man: bool,
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -73,6 +77,9 @@ enum Commands {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if cli.man {
+        return print_man_page();
+    }
     if cli.setup {
         return setup::run();
     }
@@ -81,6 +88,13 @@ fn main() -> Result<()> {
         Some(Commands::Update { pre, check }) => update::run(pre, check),
         None => run_tui(),
     }
+}
+
+fn print_man_page() -> Result<()> {
+    let mut buf = Vec::new();
+    clap_mangen::Man::new(Cli::command()).render(&mut buf)?;
+    io::stdout().write_all(&buf)?;
+    Ok(())
 }
 
 fn run_config(path: bool, edit: bool) -> Result<()> {
@@ -108,6 +122,23 @@ fn run_tui() -> Result<()> {
     let store = Store::new(data_dir)?;
 
     let mut app = App::new(cfg, store);
+
+    let (mut terminal, release_seed) = setup_terminal()?;
+    // Seed the gesture recognizer; it upgrades to "releases supported" on the first
+    // real release event regardless of this guess.
+    app.set_release_supported(release_seed);
+    // Paint the first frame before the (up to 500ms) server-start probe below, so
+    // the user sees the app immediately instead of staring at a blank terminal.
+    // Capture-then-restore-then-propagate so a draw failure here still leaves the
+    // terminal (raw mode / alternate screen) restored before the error bubbles up.
+    // `.map(|_| ())` drops the returned `CompletedFrame` (which borrows
+    // `terminal`) so `restore_terminal` can borrow it again below.
+    let first_draw = terminal.draw(|f| ui::draw(f, &mut app)).map(|_| ());
+    if first_draw.is_err() {
+        restore_terminal(&mut terminal)?;
+        first_draw?;
+    }
+
     // Start the local model server now in load-at-startup mode; on-demand mode
     // defers it to the first refine. The app owns the guard and stops it on quit.
     app.start_managed_server_if_eager();
@@ -116,10 +147,6 @@ fn run_tui() -> Result<()> {
     // even on a fresh install. Runs on the dictation worker thread; silent.
     app.prefetch_dictation();
 
-    let (mut terminal, release_seed) = setup_terminal()?;
-    // Seed the gesture recognizer; it upgrades to "releases supported" on the first
-    // real release event regardless of this guess.
-    app.set_release_supported(release_seed);
     let result = run_loop(&mut terminal, &mut app);
     restore_terminal(&mut terminal)?;
 
@@ -253,7 +280,7 @@ mod smoke {
     //! Headless rendering tests: drive the app with synthetic key events against a
     //! `TestBackend` and assert the draw + update paths never panic.
     use super::*;
-    use crate::app::{EditorView, Focus, ListItem, RefineStatus};
+    use crate::app::{EditorView, Focus, ListItem, RefineStatus, Screen};
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::backend::TestBackend;
     use std::io::Write;
@@ -261,9 +288,11 @@ mod smoke {
     use std::time::Duration;
 
     fn test_app() -> App {
-        let dir = std::env::temp_dir().join(format!("ant-ui-{}", uuid::Uuid::new_v4()));
-        let store = Store::new(dir).unwrap();
-        App::new(Config::default(), store)
+        let dir = crate::testutil::TempDir::new("ant-ui");
+        let store = Store::new(dir.to_path_buf()).unwrap();
+        let mut app = App::new(Config::default(), store);
+        app.test_temp_guard = Some(dir);
+        app
     }
 
     /// App wired to a looping mock chat-completions server that always returns `body`.
@@ -278,20 +307,17 @@ mod smoke {
     fn app_with_server_cfg(body: &'static str, tweak: impl FnOnce(&mut Config)) -> App {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for conn in listener.incoming().flatten() {
-                let mut stream = conn;
-                crate::testutil::drain_http_request(&mut stream);
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
-            }
+        let mock_server = crate::testutil::MockServer::spawn(listener, move |mut stream| {
+            crate::testutil::drain_http_request(&mut stream);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
         });
-        let dir = std::env::temp_dir().join(format!("ant-refine-{}", uuid::Uuid::new_v4()));
-        let store = Store::new(dir).unwrap();
+        let dir = crate::testutil::TempDir::new("ant-refine");
+        let store = Store::new(dir.to_path_buf()).unwrap();
         let mut cfg = Config {
             base_url: format!("http://127.0.0.1:{port}/v1"),
             request_timeout_secs: 5,
@@ -299,7 +325,10 @@ mod smoke {
             ..Config::default()
         };
         tweak(&mut cfg);
-        App::new(cfg, store)
+        let mut app = App::new(cfg, store);
+        app.test_temp_guard = Some(dir);
+        app.test_mock_server = Some(mock_server);
+        app
     }
 
     fn wait_for_refine(app: &mut App) {
@@ -370,9 +399,10 @@ mod smoke {
         render(&mut app);
         app.on_key(code(KeyCode::Enter));
 
-        app.on_key(ctrl('x')); // export modal
+        app.on_key(ctrl('e')); // export modal
         render(&mut app);
-        app.on_key(code(KeyCode::Esc));
+        assert!(matches!(app.modal, crate::app::Modal::Export(_)));
+        app.on_key(code(KeyCode::Esc)); // cancel export
 
         app.on_key(code(KeyCode::Esc)); // back to list (persists the note)
         render(&mut app);
@@ -444,6 +474,101 @@ mod smoke {
     }
 
     #[test]
+    fn search_with_multiple_matches_needs_enter_to_reach_the_grid() {
+        let mut app = test_app();
+        // Three notes sharing "zzz" so a search leaves more than one match —
+        // which of them Enter/arrows should act on is ambiguous until the
+        // user picks one.
+        for body in ["zzz-alpha", "zzz-beta", "zzz-gamma"] {
+            app.on_key(key('n'));
+            typed(&mut app, body);
+            app.on_key(code(KeyCode::Esc));
+        }
+        assert_eq!(app.items.len(), 3);
+
+        app.on_key(key('/'));
+        typed(&mut app, "zzz");
+        assert_eq!(app.items.len(), 3, "all three notes match");
+        assert!(matches!(app.focus, Focus::Search));
+
+        // Arrow keys are inert while the search bar still owns the keyboard
+        // and more than one result is showing.
+        let selected_before = app.selected;
+        app.on_key(code(KeyCode::Right));
+        app.on_key(code(KeyCode::Down));
+        assert_eq!(
+            app.selected, selected_before,
+            "arrows don't move a hidden selection while search owns the keyboard"
+        );
+
+        // Enter hands the keyboard to the grid instead of opening a note,
+        // since it's ambiguous which of the three matches was meant.
+        app.on_key(code(KeyCode::Enter));
+        assert!(matches!(app.focus, Focus::Tiles));
+        assert!(
+            app.editing.is_none(),
+            "Enter focuses the grid rather than opening a note when matches are ambiguous"
+        );
+        assert_eq!(app.search_query, "zzz");
+
+        // Now arrow keys move the highlighted match across the grid.
+        let start = app.selected;
+        app.on_key(code(KeyCode::Right));
+        assert_ne!(
+            app.selected, start,
+            "Right moves the selection once the grid has focus"
+        );
+
+        // Esc steps back to the search bar first — the search stays active...
+        app.on_key(code(KeyCode::Esc));
+        assert!(matches!(app.focus, Focus::Search));
+        assert_eq!(
+            app.search_query, "zzz",
+            "one Esc returns to the search bar without clearing it"
+        );
+        assert_eq!(app.items.len(), 3);
+
+        // ...and a second Esc dismisses the search entirely.
+        app.on_key(code(KeyCode::Esc));
+        assert!(matches!(app.focus, Focus::Tiles));
+        assert!(app.search_query.is_empty(), "second Esc clears the search");
+        assert_eq!(app.items.len(), 3);
+    }
+
+    #[test]
+    fn ctrl_c_quits_immediately_without_a_confirmation_prompt() {
+        let mut app = test_app();
+        app.on_key_event(ctrl('c'));
+        assert!(app.should_quit);
+        assert!(
+            matches!(app.modal, crate::app::Modal::None),
+            "Ctrl+C must not show the 'Quit memo?' prompt that q uses"
+        );
+    }
+
+    #[test]
+    fn ctrl_q_saves_the_open_note_before_quitting() {
+        let mut app = test_app();
+        app.on_key(key('n')); // new note -> editor
+        typed(&mut app, "urgent note");
+        app.on_key_event(ctrl('q'));
+        assert!(app.should_quit);
+        assert!(app.editing.is_none(), "editor is closed on the way out");
+        assert!(matches!(app.screen, Screen::List));
+        assert_eq!(app.notes.len(), 1, "the note was saved before quitting");
+        assert_eq!(app.notes[0].content, "urgent note");
+    }
+
+    #[test]
+    fn ctrl_c_quits_even_with_a_modal_open() {
+        let mut app = test_app();
+        app.on_key(ctrl('f')); // opens the new-folder modal
+        assert!(!matches!(app.modal, crate::app::Modal::None));
+        app.on_key_event(ctrl('c'));
+        assert!(app.should_quit, "Ctrl+C must override any open modal");
+    }
+
+    #[test]
     fn refine_auto_titles_and_makes_refined_editable() {
         let mut app = app_with_server(
             r##"{"choices":[{"message":{"content":"# Groceries\n- milk\n- eggs"}}]}"##,
@@ -474,6 +599,84 @@ mod smoke {
         assert_eq!(app.editing.as_ref().unwrap().content, "buy milk and eggs");
         app.on_key(code(KeyCode::Tab)); // -> refined
         assert!(app.textarea.lines().join("\n").contains("- bread"));
+    }
+
+    #[test]
+    fn typing_during_inflight_refine_is_not_lost() {
+        let mut app = app_with_server(r##"{"choices":[{"message":{"content":"# Groceries\n- milk"}}]}"##);
+
+        app.on_key(key('n')); // new note
+        typed(&mut app, "buy milk");
+        app.on_key(ctrl('r')); // kick off refine; the editor stays live
+        // Keep typing before the background thread's result is polled — these
+        // keystrokes must survive the refine completing.
+        typed(&mut app, " and eggs");
+        wait_for_refine(&mut app);
+
+        assert_eq!(app.refine_status(), RefineStatus::Done);
+        assert_eq!(
+            app.editing.as_ref().unwrap().content,
+            "buy milk and eggs",
+            "edits typed during an in-flight refine must be synced, not discarded"
+        );
+    }
+
+    #[test]
+    fn esc_during_inflight_refine_cancels_and_leaves() {
+        let mut app =
+            app_with_server(r##"{"choices":[{"message":{"content":"# Groceries\n- milk"}}]}"##);
+
+        app.on_key(key('n')); // new note
+        typed(&mut app, "buy milk");
+        app.on_key(ctrl('r')); // kick off refine
+        assert_eq!(app.refine_status(), RefineStatus::Refining);
+
+        // Esc is the only way out of the editor, so it must work even mid-refine:
+        // it cancels the in-flight request (dropping the receiver) and leaves.
+        app.on_key(code(KeyCode::Esc));
+        assert!(matches!(app.screen, Screen::List));
+        assert_eq!(app.refine_status(), RefineStatus::Idle);
+
+        // A late-arriving answer lands on the now-closed channel and is ignored:
+        // draining ticks must not resurrect the refine or panic.
+        for _ in 0..50 {
+            app.on_tick();
+        }
+        assert_eq!(app.refine_status(), RefineStatus::Idle);
+        assert!(matches!(app.screen, Screen::List));
+    }
+
+    #[test]
+    fn export_to_an_existing_file_requires_confirmation() {
+        let mut app = test_app();
+        let dir = crate::testutil::TempDir::new("ant-export");
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("existing.md");
+        std::fs::write(&dest, "pre-existing content").unwrap();
+
+        app.on_key(key('n'));
+        typed(&mut app, "my note");
+        app.on_key(ctrl('s')); // sync the typed text into the note before exporting
+        app.on_key(ctrl('e')); // export modal, prefilled with a default path
+        // The default path (cwd + timestamped slug) can exceed clear_input's 80
+        // backspaces, so clear it twice to guarantee the buffer is empty.
+        clear_input(&mut app);
+        clear_input(&mut app);
+        typed(&mut app, &dest.to_string_lossy());
+        app.on_key(code(KeyCode::Enter));
+
+        // The file already exists — it must not be clobbered without confirmation.
+        assert!(matches!(
+            app.modal,
+            crate::app::Modal::ConfirmOverwriteExport(_)
+        ));
+        assert_eq!(
+            std::fs::read_to_string(&dest).unwrap(),
+            "pre-existing content"
+        );
+
+        app.on_key(key('y')); // confirm overwrite
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "my note");
     }
 
     #[test]
@@ -530,8 +733,8 @@ mod smoke {
 
     #[test]
     fn autosaves_after_debounce() {
-        let dir = std::env::temp_dir().join(format!("ant-autosave-{}", uuid::Uuid::new_v4()));
-        let store = Store::new(dir.clone()).unwrap();
+        let dir = crate::testutil::TempDir::new("ant-autosave");
+        let store = Store::new(dir.to_path_buf()).unwrap();
         let mut app = App::new(Config::default(), store);
 
         app.on_key(key('n'));
@@ -540,9 +743,10 @@ mod smoke {
         std::thread::sleep(Duration::from_millis(850));
         app.on_tick();
 
-        let reloaded = Store::new(dir).unwrap().list().unwrap();
+        let reloaded = Store::new(dir.to_path_buf()).unwrap().list().unwrap();
         assert_eq!(reloaded.len(), 1);
         assert_eq!(reloaded[0].content, "autosaved content");
+        app.test_temp_guard = Some(dir);
     }
 
     #[test]
@@ -642,8 +846,9 @@ mod smoke {
 
         let editing = app.editing.as_ref().expect("a note should be open");
         assert_eq!(editing.meta.folder.as_deref(), Some(fid.as_str()));
-        assert!(app.drawer_open); // stays open beside the editor
-        render(&mut app);
+        assert!(app.drawer_open); // stays open in state so it's back when we return to the list...
+        assert!(app.screen == Screen::Editor);
+        render(&mut app); // ...but is never drawn while the editor screen is active
     }
 
     #[test]

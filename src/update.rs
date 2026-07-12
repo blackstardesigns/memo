@@ -68,7 +68,7 @@ pub fn run(include_prerelease: bool, check_only: bool) -> Result<()> {
         return Ok(());
     }
 
-    println!("Update available: {current} -> {latest}");
+    println!("Update available: {current} → {latest}");
     if !release.html_url.is_empty() {
         println!("  {}", release.html_url);
     }
@@ -78,7 +78,7 @@ pub fn run(include_prerelease: bool, check_only: bool) -> Result<()> {
     }
 
     install_release(&agent, &release)?;
-    println!("Updated memo {current} -> {latest}. Restart memo to use the new version.");
+    println!("Updated memo {current} → {latest}. Restart memo to use the new version.");
     Ok(())
 }
 

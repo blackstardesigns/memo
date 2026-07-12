@@ -1,11 +1,9 @@
-# Configuration for ai-note-taker (the `note` command).
-# This file is auto-created at first launch under:
-#   $XDG_CONFIG_HOME/ai-note-taker/config.toml   (default: ~/.config/ai-note-taker/config.toml)
-# Edit the values below, then relaunch `note`. Run `note config --path` to locate it.
+# Configuration for memo (the `memo` command).
+# Edit the values below, then relaunch `memo`. Run `memo config --path` to locate this file.
 
 # Which local backend to auto-start: "mlx" (Apple MLX) or "ollama".
 # Both speak the same OpenAI-compatible API, so refinement works the same either
-# way — this only selects the server `note` launches (see auto_start_server).
+# way — this only selects the server `memo` launches (see auto_start_server).
 provider = "mlx"
 
 # OpenAI-compatible base URL of your local model server.
@@ -25,13 +23,12 @@ model = "mlx-community/Llama-3.1-8B-Instruct-4bit"
 api_key = ""
 
 # Where notes are stored. Leave empty to use the platform default
-# ($XDG_DATA_HOME/ai-note-taker/notes, i.e. ~/.local/share/ai-note-taker/notes).
-# Supports a leading ~ for your home directory.
+# (~/.local/share/memo/notes). Supports a leading ~ for your home directory.
 data_dir = ""
 
 # Sampling controls used when refining a note.
 temperature = 0.3
-max_tokens = 600
+max_tokens = 2048
 
 # How long (in seconds) to wait for the model to respond.
 request_timeout_secs = 120
@@ -43,9 +40,9 @@ request_timeout_secs = 120
 stop = ["<|eot_id|>", "<|end_of_text|>", "<|start_header_id|>", "<|im_end|>"]
 
 # --- Local server management -----------------------------------------------
-# When true, `note` starts the server selected by `provider` for you on launch
+# When true, `memo` starts the server selected by `provider` for you on launch
 # (using `model` and the port from `base_url`) and shuts it down when you quit.
-# If a server is already listening on that port, `note` leaves it alone — so for
+# If a server is already listening on that port, `memo` leaves it alone — so for
 # Ollama you can keep this on even when the Ollama app is already running.
 #   provider = "mlx"    -> python -m mlx_lm.server --model <model> --port <port>
 #   provider = "ollama" -> ollama serve  (bound to <port> via OLLAMA_HOST)
@@ -92,7 +89,7 @@ show_shortcuts = true
 dictation_key = "F5"
 
 # Which whisper.cpp model to use. The matching ggml-<model>.bin is downloaded on
-# first use into ~/.local/share/ai-note-taker/models/. Options include:
+# first use into ~/.local/share/memo/models/. Options include:
 #   tiny.en | base.en | small.en | medium.en | large-v3   (drop ".en" for multilingual)
 # Bigger = more accurate but slower and larger.
 dictation_model = "base.en"
@@ -124,7 +121,6 @@ with no preamble or commentary.
 accent = "yellow"      # selection highlight, search focus, accents
 border = "#313244"     # default (unselected) borders
 refined = "#313244"    # refined-view accents and the ✦ marker
-star = "#313244"       # color of the ✦ marker on refined notes
 title_fg = "yellow"    # editor title-bar text
 title_bg = "none"      # editor title-bar background
 footer_fg = "#313244"  # footer hint-bar text

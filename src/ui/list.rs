@@ -119,6 +119,13 @@ fn draw_tiles(f: &mut Frame, app: &mut App, area: Rect) {
         .split(area);
     let rows: Vec<_> = (0..rows_fit).map(|i| all_rows[2 * i + 1]).collect();
 
+    // While the search bar has the keyboard and there's more than one match,
+    // nothing is highlighted yet — it's ambiguous which result Enter/arrows
+    // would act on. A single match is unambiguous, so it stays highlighted;
+    // once Enter hands focus to the grid (`Focus::Tiles`), highlighting
+    // resumes so the user can see what arrow keys will move.
+    let hide_highlight = matches!(app.focus, Focus::Search) && app.items.len() > 1;
+
     let mut idx = start;
     'outer: for row in &rows {
         // Layout: [left_pad, tile, GAP, tile, GAP, …, tile, right_pad]
@@ -142,7 +149,7 @@ fn draw_tiles(f: &mut Frame, app: &mut App, area: Rect) {
             if idx >= end {
                 break 'outer;
             }
-            let selected = idx == app.selected;
+            let selected = idx == app.selected && !hide_highlight;
             match app.items[idx] {
                 ListItem::Folder(i) => {
                     let folder = &app.folders[i];
@@ -162,13 +169,13 @@ fn draw_empty(f: &mut Frame, app: &mut App, area: Rect) {
     app.list_columns = 1;
     let searching = !app.search_query.trim().is_empty();
     let (line1, line2) = if searching {
-        ("No matches.", "")
+        ("No matches.", "Esc to clear search.")
     } else if app.current_folder.is_some() {
         ("This folder is empty.", "Press  n  to add a note.")
     } else {
         (
             "No notes yet.",
-            "Press  n  for a note,  Ctrl+F  for a folder.",
+            "Press  n  to create a note,  Ctrl+F  for a folder.",
         )
     };
     // Vertically center the message
@@ -382,9 +389,15 @@ fn draw_folder_tile(
 
 fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     let text = if matches!(app.focus, Focus::Drawer) {
-        " ↑↓ move · →← expand · ↵ open · Tab tiles · d/Esc close "
+        " ↑↓ move · →← expand · Enter open · Tab tiles · d/Esc close "
     } else if matches!(app.focus, Focus::Search) {
-        " type to filter · ↑↓ move · Enter open · Esc or / dismiss "
+        if app.items.len() > 1 {
+            " type to filter · Enter to browse results · Esc or / close "
+        } else {
+            " type to filter · Enter open · Esc or / close "
+        }
+    } else if !app.search_query.is_empty() {
+        " ↑↓←→ move · Enter open · Esc back to search "
     } else if app.current_folder.is_some() {
         " n new · x delete · m move · ^H help "
     } else {

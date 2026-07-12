@@ -3,6 +3,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, Wrap};
 use ratatui::Frame;
+use unicode_width::UnicodeWidthChar;
 
 use crate::app::{filter_symbols, App, Modal};
 use crate::ui::centered_rect;
@@ -14,7 +15,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         Modal::Help => draw_help(f, app),
         Modal::ConfirmDelete => draw_box(
             f,
-            " Confirm delete ",
+            " Delete note ",
             "Delete this note?\nThis cannot be undone.\n\n[y] yes     [n] no",
             Color::Red,
         ),
@@ -32,13 +33,19 @@ pub fn draw(f: &mut Frame, app: &App) {
             draw_box(f, " Delete folder ", &body, Color::Red);
         }
         Modal::Error(msg) => draw_box(f, " Error ", msg, Color::Red),
-        Modal::Info(msg) => draw_box(f, " Done ", msg, app.theme.status),
+        Modal::Info(msg) => draw_box(f, " Exported ", msg, app.theme.status),
         Modal::TitleEdit { buf, cursor } => draw_title_edit(f, app, buf, *cursor),
         Modal::Export(buf) => draw_input(
             f,
             " Export path — Enter to save, Esc to cancel ",
             buf,
             accent,
+        ),
+        Modal::ConfirmOverwriteExport(path) => draw_box(
+            f,
+            " Overwrite file? ",
+            &format!("This file already exists:\n{path}\n\n[y] overwrite     [n] cancel"),
+            Color::Red,
         ),
         Modal::NewFolder(buf) => draw_input(
             f,
@@ -51,8 +58,8 @@ pub fn draw(f: &mut Frame, app: &App) {
         Modal::SymbolPicker { query, sel } => draw_symbol_picker(f, app, query, *sel),
         Modal::ConfirmQuit => draw_box(
             f,
-            " Quit note? ",
-            "[y] yes     [n] no",
+            " Quit memo? ",
+            "Quit memo? Your notes are saved.\n\n[y] yes     [n] no",
             Color::Red,
         ),
     }
@@ -74,7 +81,7 @@ fn draw_move(f: &mut Frame, app: &App, sel: usize, accent: Color) {
         };
         rows.push(Line::from(Span::styled(format!("{marker}{label}"), style)));
     };
-    push_row(0, "None (top level)".to_string());
+    push_row(0, "Top level (no folder)".to_string());
     for (i, folder) in app.folders.iter().enumerate() {
         push_row(i + 1, folder.title.clone());
     }
@@ -83,7 +90,7 @@ fn draw_move(f: &mut Frame, app: &App, sel: usize, accent: Color) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(" Move to folder — ↑↓ choose, Enter confirm, Esc cancel ")
+                .title(" Move to folder — ↑↓ choose · Enter confirm · Esc cancel ")
                 .border_style(Style::default().fg(accent)),
         )
         .wrap(Wrap { trim: false });
@@ -156,7 +163,7 @@ fn draw_custom_prompt(f: &mut Frame, app: &App, buf: &str) {
     // Footer
     f.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            " Enter to refine · Esc to cancel",
+            " Enter refine · Esc cancel",
             Style::default().fg(theme.border),
         ))),
         chunks[3],
@@ -227,7 +234,15 @@ fn draw_title_edit(f: &mut Frame, app: &App, buf: &str, cursor: usize) {
     let text_x = chunks[2].x + 1; // left padding = 1
     let text_y = chunks[2].y + 1; // top padding = 1
     let max_x = chunks[2].x + chunks[2].width.saturating_sub(2);
-    f.set_cursor_position(((text_x + cursor as u16).min(max_x), text_y));
+    // `cursor` is a char index; convert to display columns so a wide character
+    // (CJK, emoji) before the cursor advances the terminal cursor by its actual
+    // cell width, not by 1.
+    let cursor_width: u16 = buf
+        .chars()
+        .take(cursor)
+        .map(|c| c.width().unwrap_or(0) as u16)
+        .sum();
+    f.set_cursor_position(((text_x + cursor_width).min(max_x), text_y));
 
     // Footer
     f.render_widget(
@@ -343,11 +358,7 @@ fn draw_symbol_picker(f: &mut Frame, app: &App, query: &str, sel: usize) {
     // Symbol list
     let filtered = filter_symbols(query);
     let list_height = chunks[4].height as usize;
-    let scroll = if sel + 1 > list_height {
-        sel + 1 - list_height
-    } else {
-        0
-    };
+    let scroll = (sel + 1).saturating_sub(list_height);
 
     let rows: Vec<Line> = filtered
         .iter()
@@ -486,6 +497,9 @@ fn draw_help(f: &mut Frame, app: &App) {
 
     let lines = Text::from(vec![
         Line::raw(""),
+        head("Global"),
+        bind("Ctrl+C / Ctrl+Q", "quit immediately, no prompt"),
+        Line::raw(""),
         head("List view"),
         bind("n", "new note"),
         bind("Ctrl+F", "new folder"),
@@ -497,7 +511,7 @@ fn draw_help(f: &mut Frame, app: &App) {
         bind("Ctrl+E", "export to .md"),
         bind("d", "toggle drawer"),
         bind("Ctrl+H", "help"),
-        bind("q / Esc", "quit"),
+        bind("q / Esc", "quit (Esc backs out of search/folder first)"),
         Line::raw(""),
         head("Editor"),
         bind("Ctrl+R", "refine with AI"),
@@ -505,7 +519,12 @@ fn draw_help(f: &mut Frame, app: &App) {
         bind("Ctrl+M", "insert math symbol (∑ picker)"),
         bind("Tab", "toggle original / refined"),
         bind("Ctrl+T", "edit title"),
+        bind("Ctrl+S", "save"),
         bind("Ctrl+E", "export to .md"),
+        bind(
+            &app.cfg.dictation_key,
+            "dictation (hold = push-to-talk, double-press = live)",
+        ),
         bind("Ctrl+H", "help"),
         bind("Esc", "save & return to list"),
         Line::raw(""),
@@ -527,4 +546,50 @@ fn draw_help(f: &mut Frame, app: &App) {
         ))),
         chunks[3],
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::storage::Store;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn test_app() -> App {
+        let dir = crate::testutil::TempDir::new("ant-modal");
+        let store = Store::new(dir.to_path_buf()).unwrap();
+        let mut app = App::new(Config::default(), store);
+        app.test_temp_guard = Some(dir);
+        app
+    }
+
+    #[test]
+    fn title_edit_cursor_advances_by_display_width_for_wide_characters() {
+        // "你" is 1 char / 2 columns, "a" is 1 char / 1 column. Moving the
+        // cursor from char index 0 to char index 2 (past both) must advance the
+        // terminal cursor by 3 display columns, not by 2 (the char count).
+        let mut app = test_app();
+        let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
+
+        app.modal = Modal::TitleEdit {
+            buf: "你a".to_string(),
+            cursor: 0,
+        };
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let x0 = terminal.get_cursor_position().unwrap().x;
+
+        app.modal = Modal::TitleEdit {
+            buf: "你a".to_string(),
+            cursor: 2,
+        };
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let x2 = terminal.get_cursor_position().unwrap().x;
+
+        assert_eq!(
+            x2 - x0,
+            3,
+            "cursor must advance by 3 display columns (你=2, a=1), not by the char count 2"
+        );
+    }
 }
