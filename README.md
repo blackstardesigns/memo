@@ -65,7 +65,7 @@ Press `n` for a new note, type your rough thought, then `Ctrl+R` to refine it wi
 | Linux x86_64 / arm64 | Ollama |
 | Windows x86_64 | Ollama |
 
-For Linux dictation support, install ALSA:
+For Linux dictation support (optional — `memo` installs and runs fine without it; only voice capture is unavailable), install ALSA:
 
 ```sh
 sudo apt-get install libasound2t64  # Ubuntu 24.04+
@@ -87,10 +87,10 @@ sudo pacman -S alsa-lib             # Arch
 
 ### MLX on Apple Silicon
 
-The installer can install `mlx-lm` for you. Default model: `mlx-community/Llama-3.1-8B-Instruct-4bit`. Run manually if needed:
+The installer can install `mlx-lm` for you. Default model: `mlx-community/Qwen2.5-0.5B-Instruct-4bit`. Run manually if needed:
 
 ```sh
-mlx_lm.server --model mlx-community/Llama-3.1-8B-Instruct-4bit --port 8080
+mlx_lm.server --model mlx-community/Qwen2.5-0.5B-Instruct-4bit --port 8080
 ```
 
 ### Ollama
@@ -98,7 +98,7 @@ mlx_lm.server --model mlx-community/Llama-3.1-8B-Instruct-4bit --port 8080
 Install [Ollama](https://ollama.com), then pull a model:
 
 ```sh
-ollama pull llama3.1
+ollama pull qwen2.5:0.5b
 ```
 
 Set this in `~/.config/memo/config.toml`:
@@ -106,7 +106,7 @@ Set this in `~/.config/memo/config.toml`:
 ```toml
 provider = "ollama"
 base_url = "http://localhost:11434/v1"
-model = "llama3.1"
+model = "qwen2.5:0.5b"
 ```
 
 With `auto_start_server = true`, `memo` starts `ollama serve` when needed. If Ollama is already running, `memo` leaves it alone.

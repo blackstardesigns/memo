@@ -650,7 +650,7 @@ is_interactive() { [ -e /dev/tty ] && [ -t 1 ]; }
 # Default models offered for pre-download during setup. Keep in sync with the
 # config defaults (config.example.toml / src/config.rs default_* helpers).
 MLX_DEFAULT_MODEL="mlx-community/Qwen2.5-0.5B-Instruct-4bit"   # ~300 MB
-OLLAMA_DEFAULT_MODEL="llama3.1"                                # ~4.7 GB
+OLLAMA_DEFAULT_MODEL="qwen2.5:0.5b"                            # ~400 MB
 
 # State for a background model download, so print_summary can report on it.
 _MODEL_DL_STARTED=0
@@ -785,13 +785,13 @@ setup_ollama() {
     info "Existing config left untouched:  $_cfg_file"
   else
     mkdir -p "$_cfg_dir"
-    cat > "$_cfg_file" <<'EOF'
+    cat > "$_cfg_file" <<EOF
 # memo configuration — using Ollama as the local AI backend.
-# Install Ollama from https://ollama.com, then:  ollama pull llama3.1
+# Install Ollama from https://ollama.com, then:  ollama pull $OLLAMA_DEFAULT_MODEL
 # memo starts and stops the Ollama server for you on launch.
 provider = "ollama"
 base_url = "http://localhost:11434/v1"
-model    = "llama3.1"
+model    = "$OLLAMA_DEFAULT_MODEL"
 auto_start_server = true
 EOF
     ok "Configured memo to use Ollama  ($_cfg_file)"
@@ -800,7 +800,7 @@ EOF
   # Offer to pull the default model now (needs the ollama binary present).
   # Skip in non-interactive runs so we never start a multi-GB pull unprompted.
   if [ "$_have_ollama" = "1" ] && is_interactive; then
-    if ask "Download the default model ($OLLAMA_DEFAULT_MODEL, ~4.7 GB) now in the background?" N; then
+    if ask "Download the default model ($OLLAMA_DEFAULT_MODEL, ~400 MB) now in the background?" N; then
       _download_ollama_model_bg "$OLLAMA_DEFAULT_MODEL"
       ok "Downloading $OLLAMA_DEFAULT_MODEL in the background — install continues."
     else

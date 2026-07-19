@@ -121,7 +121,7 @@ printf '\nInstall-flow tests (hermetic, no downloads)\n\n'
 printf 'definitions / library mode\n'
 load_case defs
 assert_eq   "constants: mlx default model"    "$MLX_DEFAULT_MODEL"    "mlx-community/Qwen2.5-0.5B-Instruct-4bit"
-assert_eq   "constants: ollama default model" "$OLLAMA_DEFAULT_MODEL" "llama3.1"
+assert_eq   "constants: ollama default model" "$OLLAMA_DEFAULT_MODEL" "qwen2.5:0.5b"
 assert_eq   "download state starts clean"     "$_MODEL_DL_STARTED"    "0"
 assert_ne   "functions defined (setup_ollama)" "$(command -v setup_ollama || echo '')" ""
 assert_ne   "functions defined (bg helper)"    "$(command -v _download_ollama_model_bg || echo '')" ""
@@ -172,7 +172,7 @@ case "$_MODEL_DL_LOG" in
 esac
 # wait briefly for the mock pull to register, then confirm + stop it.
 _i=0; while [ "$_i" -lt 30 ]; do grep -q '^pull:' "$MOCK_CALLS" 2>/dev/null && break; sleep 0.1; _i=$((_i + 1)); done
-assert_grep "background job invoked 'ollama pull'" "pull:llama3.1" "$MOCK_CALLS"
+assert_grep "background job invoked 'ollama pull'" "pull:qwen2.5:0.5b" "$MOCK_CALLS"
 if kill -0 "$_MODEL_DL_PID" 2>/dev/null; then _ok "job was running; stopping it now"; else _ok "job already finished"; fi
 kill "$_MODEL_DL_PID" 2>/dev/null || true
 pkill -f "$SANDBOX" 2>/dev/null || true
