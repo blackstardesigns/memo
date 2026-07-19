@@ -30,7 +30,7 @@ $Repo               = 'blackstardesigns/memo'
 $GhBase             = "https://github.com/$Repo"
 $Target             = 'x86_64-pc-windows-msvc'
 $InstallDir         = "$env:LOCALAPPDATA\Programs\memo"
-$OllamaDefaultModel = 'llama3.1'
+$OllamaDefaultModel = 'qwen2.5:0.5b'
 
 function Write-Info  ($msg) { Write-Host " > $msg"  -ForegroundColor Cyan }
 function Write-Ok    ($msg) { Write-Host " + $msg"  -ForegroundColor Green }
@@ -267,7 +267,7 @@ auto_start_server = true
     # binary present). Defaults to No; skipped in non-interactive runs so we never
     # start a multi-GB pull unprompted — matching install.sh.
     if ($haveOllama -and [Environment]::UserInteractive) {
-        if (Confirm-Yes "Download the default model ($OllamaDefaultModel, ~4.7 GB) now in the background?" $false) {
+        if (Confirm-Yes "Download the default model ($OllamaDefaultModel, ~400 MB) now in the background?" $false) {
             try {
                 Start-Process -FilePath $ollamaCmd.Source `
                     -ArgumentList @('pull', $OllamaDefaultModel) -WindowStyle Hidden | Out-Null
