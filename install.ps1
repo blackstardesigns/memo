@@ -6,19 +6,31 @@
 # To install the latest pre-release (rc / alpha / beta):
 #   $env:MEMO_INSTALL_PRE = '1'; irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex
 #
-# What it does:
-#   1. Downloads the latest prebuilt memo.exe from GitHub Releases.
+# What it does (mirrors the macOS/Linux install.sh experience):
+#   1. Downloads the latest prebuilt memo.exe from GitHub Releases (verified).
 #   2. Installs it to %LOCALAPPDATA%\Programs\memo (no administrator rights needed).
 #   3. Adds the install directory to your user PATH.
-#   4. Creates a default config that points memo at Ollama (the Windows AI backend).
-#   5. Checks whether Ollama is installed and tells you what to do if not.
+#   4. Sets up the local AI backend (Ollama): offers to install it, writes a
+#      default config, and optionally pre-downloads the default model.
 
 $ErrorActionPreference = 'Stop'
 
-$Repo       = 'blackstardesigns/memo'
-$GhBase     = "https://github.com/$Repo"
-$Target     = 'x86_64-pc-windows-msvc'
-$InstallDir = "$env:LOCALAPPDATA\Programs\memo"
+# Windows PowerShell 5.1 (the default on Windows 10/11) negotiates TLS 1.0/1.1 by
+# default, which GitHub rejects — so every download would fail with an obscure
+# "Could not create SSL/TLS secure channel". Force TLS 1.2 (and 1.3 where the
+# runtime knows it) before any web request. Also silence the progress UI, which
+# otherwise makes Invoke-WebRequest downloads 10-50x slower on 5.1.
+try {
+    [Net.ServicePointManager]::SecurityProtocol =
+        [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch { }
+$ProgressPreference = 'SilentlyContinue'
+
+$Repo               = 'blackstardesigns/memo'
+$GhBase             = "https://github.com/$Repo"
+$Target             = 'x86_64-pc-windows-msvc'
+$InstallDir         = "$env:LOCALAPPDATA\Programs\memo"
+$OllamaDefaultModel = 'llama3.1'
 
 function Write-Info  ($msg) { Write-Host " > $msg"  -ForegroundColor Cyan }
 function Write-Ok    ($msg) { Write-Host " + $msg"  -ForegroundColor Green }
@@ -38,17 +50,24 @@ function Show-Banner {
 }
 
 # ── summary box (ASCII border, padded so the right edge always lines up) ───────
+# Rows mirror install.sh's summary so the shortcuts match across platforms.
 function Show-Summary ($version) {
-    $w   = 48
+    $w   = 50
     $bar = '+' + ('-' * $w) + '+'
     $rows = @(
         "memo $version is installed and ready."
         ''
-        'launch       memo'
-        'new note     press  n'
-        'AI refine    press  Ctrl+R'
-        'dictation    hold  F5'
-        'help / keys  Alt + \'
+        'launch          memo'
+        'new note        n'
+        'open note       o  or  Enter'
+        'search          /'
+        'AI refine       Ctrl+R'
+        'custom prompt   Ctrl+P'
+        'save            Ctrl+S'
+        'edit title      Ctrl+T'
+        'toggle refined  Tab'
+        'dictation       hold  F5  (double-press: live)'
+        'help / keys     Ctrl+H'
     )
     Write-Host ''
     Write-Host "   $bar" -ForegroundColor Green
@@ -61,7 +80,8 @@ function Show-Summary ($version) {
     Write-Host ''
 }
 
-# Yes/no prompt that proceeds automatically when running non-interactively.
+# Yes/no prompt that proceeds automatically when running non-interactively
+# (CI / no console), matching install.sh's ask().
 function Confirm-Yes ($question, $defaultYes = $true) {
     $hint = if ($defaultYes) { '[Y/n]' } else { '[y/N]' }
     if (-not [Environment]::UserInteractive) { return $defaultYes }
@@ -89,12 +109,25 @@ if ([Environment]::UserInteractive -and -not (Confirm-Yes 'Ready to install memo
 Write-Host ''
 
 # ── architecture check ────────────────────────────────────────────────────────
-$cpuArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
-if ($cpuArch -ne 'X64') {
-    Write-Fatal "Only 64-bit (x86_64) Windows is supported. Detected: $cpuArch"
+# memo ships an x86_64 build, which runs on any 64-bit Windows (native x64, and
+# ARM64 via emulation). A previous version rejected genuine 64-bit machines with
+# a brittle single check, so detect 64-bit from SEVERAL independent signals and
+# only bail when EVERY one says 32-bit — a single misbehaving API can never wrongly
+# block a valid machine:
+#   - Is64BitOperatingSystem: the canonical .NET check (handles WOW64).
+#   - PROCESSOR_ARCHITECTURE: AMD64 / ARM64 / IA64 => 64-bit OS.
+#   - PROCESSOR_ARCHITEW6432: only ever set when a 32-bit process runs on a 64-bit
+#     OS, so its mere presence proves the OS is 64-bit (covers a 32-bit PowerShell
+#     host, where PROCESSOR_ARCHITECTURE would misleadingly read 'x86').
+$is64Bit = $false
+try { if ([Environment]::Is64BitOperatingSystem) { $is64Bit = $true } } catch { }
+if (@('AMD64', 'ARM64', 'IA64') -contains $env:PROCESSOR_ARCHITECTURE) { $is64Bit = $true }
+if ($env:PROCESSOR_ARCHITEW6432) { $is64Bit = $true }
+if (-not $is64Bit) {
+    Write-Fatal 'memo requires 64-bit Windows (this system looks 32-bit). If this is a 64-bit machine, please report it.'
 }
 
-# ── resolve latest release version ───────────────────────────────────────────
+# ── resolve latest release version ────────────────────────────────────────────
 # `releases/latest` only ever returns a stable release (GitHub excludes
 # pre-releases), so fall back to the newest release of any kind when there is
 # no stable one yet. Set $env:MEMO_INSTALL_PRE = '1' to prefer the newest
@@ -115,10 +148,10 @@ if (-not $Version) {
             if ($releases[0].prerelease) { Write-Warn "No stable release yet — installing pre-release $Version." }
         }
     } catch {
-        Write-Fatal "Could not fetch latest release from GitHub: $_"
+        Write-Fatal "Could not fetch the latest release from GitHub: $_"
     }
 }
-if (-not $Version) { Write-Fatal 'Could not determine latest release version.' }
+if (-not $Version) { Write-Fatal 'Could not determine the latest release version.' }
 
 $ZipName  = "memo-$Version-$Target.zip"
 $SumsName = "memo-$Version-SHA256SUMS.txt"
@@ -134,7 +167,7 @@ try {
     Invoke-WebRequest -Uri $DlUrl -OutFile "$TmpDir\$ZipName" -UseBasicParsing
 } catch {
     Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue
-    Write-Fatal "Download failed: $_"
+    Write-Fatal "Download failed ($DlUrl): $_"
 }
 
 # ── verify checksum ───────────────────────────────────────────────────────────
@@ -152,7 +185,7 @@ try {
         Write-Ok 'Checksum verified.'
     }
 } catch {
-    Write-Warn "Could not fetch SHA256SUMS — skipping checksum verification."
+    Write-Warn 'Could not fetch SHA256SUMS — skipping checksum verification.'
 }
 
 # ── install ───────────────────────────────────────────────────────────────────
@@ -169,43 +202,86 @@ if ($UserPath -notlike "*$InstallDir*") {
     [System.Environment]::SetEnvironmentVariable('PATH', "$InstallDir;$UserPath", 'User')
     $env:PATH = "$InstallDir;$env:PATH"
     Write-Info "Added $InstallDir to your PATH."
-    Write-Info "Open a new terminal window for the change to take effect."
+    Write-Info 'Open a new terminal window for the change to take effect.'
 }
 
-# ── create default config (Ollama backend) ────────────────────────────────────
-# memo reads its config from ~/.config/memo/config.toml on every platform
-# (it uses the user's home directory directly, not %APPDATA%).
-$ConfigDir  = "$env:USERPROFILE\.config\memo"
-$ConfigFile = "$ConfigDir\config.toml"
-if (-not (Test-Path $ConfigFile)) {
-    New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
-    @'
-# memo configuration
-# Windows uses Ollama as the local AI backend (mlx-lm is Apple Silicon only).
-# Install Ollama from https://ollama.com, then pull a model:
-#   ollama pull llama3.1
-# memo will start and stop the Ollama server automatically.
+# ── set up the local AI backend (Ollama) ──────────────────────────────────────
+# Mirrors install.sh's backend setup: detect the runner, offer to install it,
+# write a default config (never clobbering an existing one), and optionally
+# pre-download the default model in the background. mlx-lm is Apple Silicon only,
+# so Ollama is the backend on Windows.
+function Setup-Ollama {
+    Write-Host ''
+    Write-Info 'Setting up Ollama for AI refinement...'
 
+    $ollamaCmd  = Get-Command ollama -ErrorAction SilentlyContinue
+    $haveOllama = [bool]$ollamaCmd
+
+    if ($haveOllama) {
+        Write-Ok "Ollama already installed at $($ollamaCmd.Source)"
+    } else {
+        Write-Warn 'Ollama is not installed.'
+        $winget = Get-Command winget -ErrorAction SilentlyContinue
+        if ($winget -and (Confirm-Yes 'Install Ollama now with winget?' $false)) {
+            try {
+                winget install --id Ollama.Ollama -e `
+                    --accept-package-agreements --accept-source-agreements
+                $ollamaCmd = Get-Command ollama -ErrorAction SilentlyContinue
+                if ($ollamaCmd) {
+                    Write-Ok 'Ollama installed.'
+                    $haveOllama = $true
+                } else {
+                    Write-Warn 'Ollama installed — open a new terminal so it is on your PATH.'
+                }
+            } catch {
+                Write-Warn 'Ollama install failed. Install it from:  https://ollama.com/download'
+            }
+        } else {
+            Write-Info 'Install Ollama from:  https://ollama.com/download'
+        }
+    }
+    Write-Info "Then pull a model:  ollama pull $OllamaDefaultModel"
+
+    # Point memo at Ollama by writing a config — but never clobber an existing one.
+    # memo reads ~/.config/memo/config.toml on every platform (home directory,
+    # not %APPDATA%).
+    $ConfigDir  = "$env:USERPROFILE\.config\memo"
+    $ConfigFile = "$ConfigDir\config.toml"
+    if (Test-Path $ConfigFile) {
+        Write-Info "Existing config left untouched:  $ConfigFile"
+    } else {
+        New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
+        @"
+# memo configuration — using Ollama as the local AI backend.
+# Install Ollama from https://ollama.com, then:  ollama pull $OllamaDefaultModel
+# memo starts and stops the Ollama server for you on launch.
 provider = "ollama"
 base_url = "http://localhost:11434/v1"
-model    = "llama3.1"
+model    = "$OllamaDefaultModel"
 auto_start_server = true
-'@ | Set-Content $ConfigFile -Encoding UTF8
-    Write-Info "Created default config at $ConfigFile"
+"@ | Set-Content $ConfigFile -Encoding UTF8
+        Write-Ok "Configured memo to use Ollama  ($ConfigFile)"
+    }
+
+    # Offer to pre-download the default model in the background (needs the ollama
+    # binary present). Defaults to No; skipped in non-interactive runs so we never
+    # start a multi-GB pull unprompted — matching install.sh.
+    if ($haveOllama -and [Environment]::UserInteractive) {
+        if (Confirm-Yes "Download the default model ($OllamaDefaultModel, ~4.7 GB) now in the background?" $false) {
+            try {
+                Start-Process -FilePath $ollamaCmd.Source `
+                    -ArgumentList @('pull', $OllamaDefaultModel) -WindowStyle Hidden | Out-Null
+                Write-Ok "Downloading $OllamaDefaultModel in the background — install continues."
+            } catch {
+                Write-Warn "Couldn't start the download. Pull it later with:  ollama pull $OllamaDefaultModel"
+            }
+        } else {
+            Write-Info "Skipped. Pull it later with:  ollama pull $OllamaDefaultModel"
+        }
+    }
 }
 
-# ── check for Ollama ──────────────────────────────────────────────────────────
-Write-Host ''
-$ollamaCmd = Get-Command ollama -ErrorAction SilentlyContinue
-if ($ollamaCmd) {
-    Write-Ok "Ollama is installed at $($ollamaCmd.Source)"
-    Write-Info "Pull a model if you haven't already:  ollama pull llama3.1"
-} else {
-    Write-Warn "Ollama is not installed."
-    Write-Info "memo uses Ollama for AI refinement on Windows."
-    Write-Info "Install it from:  https://ollama.com"
-    Write-Info "Then pull a model:  ollama pull llama3.1"
-}
+Setup-Ollama
 
 # ── done ──────────────────────────────────────────────────────────────────────
 Show-Summary $Version
