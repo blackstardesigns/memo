@@ -164,24 +164,38 @@ fn run_tui() -> Result<()> {
 /// whether key Press/Repeat/Release events will be reported (the Kitty keyboard
 /// protocol, needed for hold-to-talk dictation).
 ///
-/// We push the enhancement flag *unconditionally* rather than gating on the
-/// capability query: that query is unreliable in some terminals (it can answer
-/// "no" even where releases work, e.g. some Ghostty setups), and the push is a
-/// CSI sequence terminals that don't support it simply ignore. The returned bool
-/// is only a seed — `App` upgrades it to true the moment a real release event
+/// We push the enhancement flag *unconditionally* (rather than gating on the
+/// capability query, which is unreliable — it can answer "no" even where releases
+/// work, e.g. some Ghostty setups) on every terminal EXCEPT Warp. Warp's Kitty
+/// keyboard-protocol support is incomplete and corrupts input while the flag is
+/// active — most visibly, pastes arrive with dropped/reordered characters. Other
+/// terminals either implement it correctly (Ghostty, kitty, WezTerm) or ignore
+/// the CSI push entirely (Terminal.app), so paste is fine there. On Warp we skip
+/// the push; hold-to-talk dictation falls back to the key-repeat heuristic (the
+/// same path used on any terminal without the protocol). The returned bool is
+/// only a seed — `App` upgrades it to true the moment a real release event
 /// arrives (see `App::on_key_event`).
 fn setup_terminal() -> Result<(Terminal<CrosstermBackend<Stdout>>, bool)> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableBracketedPaste)?;
-    let release_seed = supports_keyboard_enhancement().unwrap_or(false);
-    // Only REPORT_EVENT_TYPES — enough to distinguish Press/Repeat/Release without
-    // REPORT_ALL_KEYS_AS_ESCAPE_CODES, which would change how existing keys
-    // (Tab, Esc, Alt+\, Ctrl combos) are reported.
-    let _ = execute!(
-        stdout,
-        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::REPORT_EVENT_TYPES)
-    );
+
+    let is_warp = std::env::var("TERM_PROGRAM")
+        .map(|v| v == "WarpTerminal")
+        .unwrap_or(false);
+    let release_seed = if is_warp {
+        false
+    } else {
+        let seed = supports_keyboard_enhancement().unwrap_or(false);
+        // Only REPORT_EVENT_TYPES — enough to distinguish Press/Repeat/Release
+        // without REPORT_ALL_KEYS_AS_ESCAPE_CODES, which would change how existing
+        // keys (Tab, Esc, Alt+\, Ctrl combos) are reported.
+        let _ = execute!(
+            stdout,
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::REPORT_EVENT_TYPES)
+        );
+        seed
+    };
     set_panic_hook();
     Ok((Terminal::new(CrosstermBackend::new(stdout))?, release_seed))
 }
@@ -227,20 +241,34 @@ fn run_loop(terminal: &mut Terminal<CrosstermBackend<Stdout>>, app: &mut App) ->
         }
         terminal.draw(|f| ui::draw(f, app))?;
         if event::poll(Duration::from_millis(100))? {
-            match event::read()? {
-                Event::Key(key) => {
-                    if debug_keys {
-                        log_key_event(&key);
+            // Drain the whole input burst before repainting. A large paste can queue
+            // thousands of events (a bracketed paste split into chunks, or — on
+            // terminals that deliver it as a key stream — one event per character).
+            // Handling them one-per-frame with a full repaint between each is slow
+            // enough that the pty input buffer overflows and bytes are lost, which
+            // corrupts the paste (dropped/fused characters). Processing the burst in
+            // a tight read loop, then painting once, keeps up with the terminal.
+            loop {
+                match event::read()? {
+                    Event::Key(key) => {
+                        if debug_keys {
+                            log_key_event(&key);
+                        }
+                        // Forward every kind (Press/Repeat/Release). on_key_event routes
+                        // the dictation key to the gesture recognizer and everything else
+                        // through the normal Press/Repeat dispatch.
+                        app.on_key_event(key);
                     }
-                    // Forward every kind (Press/Repeat/Release). on_key_event routes
-                    // the dictation key to the gesture recognizer and everything else
-                    // through the normal Press/Repeat dispatch.
-                    app.on_key_event(key);
+                    // A clipboard paste (bracketed paste) arrives as one event with the
+                    // full text — insert it directly so multi-line pastes are instant.
+                    Event::Paste(text) => app.on_paste(text),
+                    _ => {}
                 }
-                // A clipboard paste (bracketed paste) arrives as one event with the
-                // full text — insert it directly so multi-line pastes are instant.
-                Event::Paste(text) => app.on_paste(text),
-                _ => {}
+                // Stop as soon as the buffer is momentarily empty (end of the burst),
+                // so on_tick and the repaint still run promptly between bursts.
+                if app.should_quit || !event::poll(Duration::ZERO)? {
+                    break;
+                }
             }
         }
         app.on_tick();
@@ -913,6 +941,33 @@ mod smoke {
         app.on_key(key('n'));
         app.on_paste("a\r\nb".to_string());
         assert_eq!(app.textarea.lines().join("\n"), "a\nb");
+    }
+
+    // --- diagnostics for the "pasted text is reordered/mangled" bug ------------
+    const BIG_PASTE: &str = "EFFICIENT AND USEFUL PACKAGING DESIGN\n\nWhen it comes to logistics the packaging takes a lot of space in the whole system. As the consumer (common people) and also when talking about B to B system an efficient packaging solution can help both the businesses to grow and expand.\n\nFurthermore this could help other e commerce companies which can increase their sales.\n\nAlso save in freight charges by adapting the usable and efficient packaging.\n\nThese design ideas for the cardboard box.";
+
+    #[test]
+    fn paste_large_multiline_block_is_verbatim() {
+        // One Event::Paste with the whole clipboard must land byte-for-byte.
+        let mut app = test_app();
+        app.on_key(key('n'));
+        app.on_paste(BIG_PASTE.to_string());
+        assert_eq!(app.textarea.lines().join("\n"), BIG_PASTE);
+    }
+
+    #[test]
+    fn paste_delivered_in_chunks_preserves_order() {
+        // If crossterm splits a large paste into several Event::Paste chunks, they
+        // must still concatenate in order — even with a tick (autosave/spinner)
+        // firing between chunks, which is what the real loop does.
+        let mut app = test_app();
+        app.on_key(key('n'));
+        let mid = BIG_PASTE.char_indices().nth(BIG_PASTE.chars().count() / 2).unwrap().0;
+        let (a, b) = BIG_PASTE.split_at(mid);
+        app.on_paste(a.to_string());
+        app.on_tick();
+        app.on_paste(b.to_string());
+        assert_eq!(app.textarea.lines().join("\n"), BIG_PASTE);
     }
 
     #[test]

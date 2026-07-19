@@ -186,7 +186,7 @@ fn setup_mlx(is_macos: bool, already: bool) -> Result<()> {
 }
 
 fn setup_ollama(is_macos: bool, ollama: Option<PathBuf>) -> Result<()> {
-    apply_provider("ollama", "http://localhost:11434/v1", "llama3.1")?;
+    apply_provider("ollama", "http://localhost:11434/v1", "qwen2.5:0.5b")?;
     println!("  ✔ memo will use Ollama.");
     match ollama {
         Some(p) => println!("  Ollama is installed at {}.", p.display()),
@@ -208,7 +208,7 @@ fn setup_ollama(is_macos: bool, ollama: Option<PathBuf>) -> Result<()> {
             }
         }
     }
-    println!("  Then pull a model:  ollama pull llama3.1");
+    println!("  Then pull a model:  ollama pull qwen2.5:0.5b");
     Ok(())
 }
 

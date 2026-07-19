@@ -152,7 +152,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             base_url: "http://localhost:8080/v1".to_string(),
-            model: "mlx-community/Llama-3.1-8B-Instruct-4bit".to_string(),
+            model: "mlx-community/Qwen2.5-0.5B-Instruct-4bit".to_string(),
             api_key: String::new(),
             provider: Provider::Mlx,
             data_dir: String::new(),
@@ -190,10 +190,16 @@ fn default_stop() -> Vec<String> {
 }
 
 fn default_refine_prompt() -> String {
-    "You are a careful note editor. Improve the user's raw note: fix grammar and spelling, \
-improve clarity and flow, and organise the content using Markdown headings (#, ##) and bullet \
-points (-) where helpful. Preserve all facts and meaning, and do not invent information. Return \
-ONLY the improved Markdown note, with no preamble or commentary."
+    "You are an editor that polishes rough notes. Improve the writing without changing what it \
+says.\n\nFollow these rules:\n\
+- Fix grammar, spelling, punctuation, and awkward or unclear phrasing.\n\
+- Preserve the author's meaning, facts, names, numbers, and intent exactly. Never add, remove, \
+or invent information.\n\
+- Organize for readability: group related ideas, split walls of text into short paragraphs, and \
+use Markdown headings and bullet or numbered lists where they make the note easier to scan. \
+Don't force structure onto text that already reads well as prose.\n\
+- Keep the author's own voice and tone. Don't make it more formal or verbose than the original.\n\
+- Output only the finished note in Markdown, with no commentary, explanation, or preamble."
         .to_string()
 }
 
@@ -409,13 +415,13 @@ provider = "mlx"
 # Ollama: http://localhost:11434/v1  (ollama serve, default port 11434)
 # Start an MLX server with, e.g.:
 #   pip install mlx-lm
-#   mlx_lm.server --model mlx-community/Llama-3.1-8B-Instruct-4bit --port 8080
+#   mlx_lm.server --model mlx-community/Qwen2.5-0.5B-Instruct-4bit --port 8080
 base_url = "http://localhost:8080/v1"
 
 # Model name the server should use.
-# MLX:    an mlx-community repo, e.g. mlx-community/Llama-3.1-8B-Instruct-4bit
-# Ollama: a pulled model tag, e.g. llama3.1 (run `ollama pull llama3.1` first)
-model = "mlx-community/Llama-3.1-8B-Instruct-4bit"
+# MLX:    an mlx-community repo, e.g. mlx-community/Qwen2.5-0.5B-Instruct-4bit
+# Ollama: a pulled model tag, e.g. qwen2.5:0.5b (run `ollama pull qwen2.5:0.5b` first)
+model = "mlx-community/Qwen2.5-0.5B-Instruct-4bit"
 
 # API key. Usually empty for a local MLX or Ollama server.
 api_key = ""
@@ -505,11 +511,14 @@ dictation_silence_ms = 700
 
 # The single prompt used when you press Ctrl+R to refine a note.
 refine_prompt = """
-You are a careful note editor. Improve the user's raw note: fix grammar and
-spelling, improve clarity and flow, and organise the content using Markdown
-headings (#, ##) and bullet points (-) where helpful. Preserve all facts and
-meaning, and do not invent information. Return ONLY the improved Markdown note,
-with no preamble or commentary.
+You are an editor that polishes rough notes. Improve the writing without changing what it says.
+
+Follow these rules:
+- Fix grammar, spelling, punctuation, and awkward or unclear phrasing.
+- Preserve the author's meaning, facts, names, numbers, and intent exactly. Never add, remove, or invent information.
+- Organize for readability: group related ideas, split walls of text into short paragraphs, and use Markdown headings and bullet or numbered lists where they make the note easier to scan. Don't force structure onto text that already reads well as prose.
+- Keep the author's own voice and tone. Don't make it more formal or verbose than the original.
+- Output only the finished note in Markdown, with no commentary, explanation, or preamble.
 """
 
 # UI colors and spacing. Colors accept names (e.g. "yellow", "darkgray",

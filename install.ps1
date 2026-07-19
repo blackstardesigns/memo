@@ -89,17 +89,9 @@ if ([Environment]::UserInteractive -and -not (Confirm-Yes 'Ready to install memo
 Write-Host ''
 
 # ── architecture check ────────────────────────────────────────────────────────
-# We ship a single 64-bit x86_64 build. It runs natively on x64 Windows and
-# under the built-in x64 emulation on ARM64 Windows, so both are supported;
-# only genuine 32-bit (x86) Windows is not. Coerce to a string (the .NET API
-# returns an enum) and fall back to the environment so the detected value is
-# always reported.
-$cpuArch = "$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)"
-if (-not $cpuArch) {
-    $cpuArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-}
-if ($cpuArch -notmatch '^(X64|AMD64|Arm64)$') {
-    Write-Fatal "Only 64-bit (x64 or ARM64) Windows is supported. Detected: $cpuArch"
+$cpuArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+if ($cpuArch -ne 'X64') {
+    Write-Fatal "Only 64-bit (x86_64) Windows is supported. Detected: $cpuArch"
 }
 
 # ── resolve latest release version ───────────────────────────────────────────

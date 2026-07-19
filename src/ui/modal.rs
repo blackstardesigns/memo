@@ -34,6 +34,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         }
         Modal::Error(msg) => draw_box(f, " Error ", msg, Color::Red),
         Modal::Info(msg) => draw_box(f, " Exported ", msg, app.theme.status),
+        Modal::SetupNeeded(msg) => draw_setup_needed(f, app, msg),
         Modal::TitleEdit { buf, cursor } => draw_title_edit(f, app, buf, *cursor),
         Modal::Export(buf) => draw_input(
             f,
@@ -59,7 +60,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         Modal::ConfirmQuit => draw_box(
             f,
             " Quit memo? ",
-            "Quit memo? Your notes are saved.\n\n[y] yes     [n] no",
+            "Your notes are saved.\n\n[y] quit     [n] stay",
             Color::Red,
         ),
     }
@@ -254,15 +255,59 @@ fn draw_title_edit(f: &mut Frame, app: &App, buf: &str, cursor: usize) {
     );
 }
 
-fn draw_box(f: &mut Frame, title: &str, body: &str, color: Color) {
-    let area = centered_rect(60, 30, f.area());
+/// Left-aligned, roomier variant of `draw_box` for the "set up AI refinement"
+/// guidance: its indented install/pull commands would be mangled by the centered
+/// alignment `draw_box` uses. Border uses the accent color (not scary red) since
+/// this is actionable guidance, not a failure.
+fn draw_setup_needed(f: &mut Frame, app: &App, body: &str) {
+    let area = centered_rect(70, 55, f.area());
     f.render_widget(Clear, area);
     let para = Paragraph::new(body)
         .block(
             Block::default()
                 .borders(Borders::ALL)
+                .title(" Set up AI refinement — press any key to dismiss ")
+                .border_style(Style::default().fg(app.theme.accent))
+                .padding(Padding::new(1, 1, 0, 0)),
+        )
+        .alignment(Alignment::Left)
+        .wrap(Wrap { trim: false });
+    f.render_widget(para, area);
+}
+
+/// Approximate how many terminal rows `body` occupies once wrapped to `width`
+/// columns: explicit newlines plus width-based wrapping. Exact for the short,
+/// non-wrapping dialog bodies we vertically center; a long body that overflows
+/// the box just pins to the top (the top pad clamps to zero).
+fn wrapped_line_count(body: &str, width: u16) -> u16 {
+    let width = width.max(1) as usize;
+    let mut rows: u16 = 0;
+    for line in body.split('\n') {
+        let disp: usize = line
+            .chars()
+            .map(|c| UnicodeWidthChar::width(c).unwrap_or(0))
+            .sum();
+        let n = if disp == 0 { 1 } else { (disp + width - 1) / width };
+        rows = rows.saturating_add(n as u16);
+    }
+    rows.max(1)
+}
+
+fn draw_box(f: &mut Frame, title: &str, body: &str, color: Color) {
+    let area = centered_rect(60, 30, f.area());
+    f.render_widget(Clear, area);
+    // Center the body vertically: pad the top by half the leftover height so the
+    // text sits in the middle of the box, not pinned under the top border.
+    let inner_h = area.height.saturating_sub(2);
+    let content_h = wrapped_line_count(body, area.width.saturating_sub(2));
+    let top_pad = inner_h.saturating_sub(content_h) / 2;
+    let para = Paragraph::new(body)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
                 .title(title)
-                .border_style(Style::default().fg(color)),
+                .border_style(Style::default().fg(color))
+                .padding(Padding::top(top_pad)),
         )
         .alignment(Alignment::Center)
         .wrap(Wrap { trim: false });
@@ -590,6 +635,44 @@ mod tests {
             x2 - x0,
             3,
             "cursor must advance by 3 display columns (你=2, a=1), not by the char count 2"
+        );
+    }
+
+    #[test]
+    fn confirm_quit_body_is_vertically_centered() {
+        let mut app = test_app();
+        app.modal = Modal::ConfirmQuit;
+        let mut terminal = Terminal::new(TestBackend::new(60, 40)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+
+        let buf = terminal.backend().buffer().clone();
+        let (w, h) = (buf.area.width, buf.area.height);
+        let row = |y: u16| -> String {
+            (0..w).map(|x| buf.cell((x, y)).unwrap().symbol()).collect()
+        };
+
+        // The box spans from its first non-blank row (top border, carrying the
+        // title) to its last non-blank row (bottom border); interior padding rows
+        // still contain the side borders, so they count as non-blank too.
+        let top_y = (0..h).find(|&y| !row(y).trim().is_empty()).expect("box renders");
+        let bottom_y = (0..h).rev().find(|&y| !row(y).trim().is_empty()).unwrap();
+
+        let body_y = (0..h)
+            .find(|&y| row(y).contains("Your notes are saved."))
+            .expect("reassurance line renders");
+        let action_y = (0..h)
+            .find(|&y| row(y).contains("[y] quit"))
+            .expect("action line renders");
+
+        // Vertically centered => blank interior rows both above the body and below
+        // the actions, not pinned under the top border.
+        assert!(
+            body_y > top_y + 1,
+            "body should have padding above it (top border {top_y}, body {body_y})"
+        );
+        assert!(
+            action_y < bottom_y - 1,
+            "actions should have padding below them (actions {action_y}, bottom border {bottom_y})"
         );
     }
 }

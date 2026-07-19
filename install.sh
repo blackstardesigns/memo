@@ -165,7 +165,7 @@ _APT_UPDATED=0
 _pkg_install() {
   if command -v apt-get >/dev/null 2>&1; then
     if [ "$_APT_UPDATED" = "0" ]; then
-      sudo apt-get update -qq || true
+      sudo apt-get update -qq >/dev/null 2>&1 || true
       _APT_UPDATED=1
     fi
     sudo apt-get install -y "$1" || return 1
@@ -214,6 +214,14 @@ case "$OS" in
     ;;
 esac
 
+# ── installer driver ──────────────────────────────────────────────────────────
+# Everything below in the guarded blocks runs the actual install. Sourcing the
+# script with MEMO_INSTALL_LIB=1 skips these blocks so only the function and
+# constant definitions load — that is how the test suite exercises individual
+# steps. Definitions are interleaved with driver code, so each executable region
+# is guarded on its own rather than with a single early return.
+if [ "${MEMO_INSTALL_LIB:-0}" != "1" ]; then
+
 # ── welcome ───────────────────────────────────────────────────────────────────
 banner
 info "A keyboard-driven note-taker that refines your notes with a ${BOLD}local${RESET} AI."
@@ -247,25 +255,29 @@ if [ "$PLATFORM" = "linux" ]; then
     info "ALSA library not found — installing it now (required for microphone access)..."
     if command -v apt-get >/dev/null 2>&1; then
       if [ "$_APT_UPDATED" = "0" ]; then
-        sudo apt-get update -qq || true
+        sudo apt-get update -qq >/dev/null 2>&1 || true
         _APT_UPDATED=1
       fi
       # Try libasound2t64 first (Ubuntu 24.04+), fall back to libasound2 (older).
-      sudo apt-get install -y libasound2t64 2>/dev/null || \
-        sudo apt-get install -y libasound2 || true
+      sudo apt-get install -y libasound2t64 >/dev/null 2>&1 || \
+        sudo apt-get install -y libasound2 >/dev/null 2>&1 || true
     else
       _pkg_install "" alsa-lib alsa-lib alsa-lib || true
     fi
     if ! _check_alsa; then
-      die "libasound.so.2 not found. The memo binary requires ALSA for microphone access.
+      # Non-fatal: dictation/microphone input is the only thing that needs ALSA.
+      # Note-taking, editing, and AI refinement all work fine without it.
+      warn "libasound.so.2 not found — dictation (microphone input) will be unavailable.
 
-  Install it first, then re-run this installer:
+  memo will still be installed; everything except dictation works normally.
+  To enable dictation later, install ALSA and reinstall:
     Debian / Ubuntu (<24.04): sudo apt-get install libasound2
     Debian / Ubuntu (24.04+): sudo apt-get install libasound2t64
     Fedora / RHEL:            sudo dnf install alsa-lib
     Arch:                     sudo pacman -S alsa-lib"
+    else
+      ok "ALSA library installed."
     fi
-    ok "ALSA library installed."
   fi
 fi
 
@@ -278,6 +290,8 @@ else
   INSTALL_DIR="$HOME/.local/bin"
   mkdir -p "$INSTALL_DIR"
 fi
+
+fi  # end MEMO_INSTALL_LIB guard: welcome / ALSA / install-dir
 
 _install_bin() {
   install -m 755 "$1" "$INSTALL_DIR/memo"
@@ -438,13 +452,33 @@ build_from_source() {
     ./install.sh"
   fi
 
-  # Ensure Rust / cargo.
-  if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
-    . "$HOME/.cargo/env"
+  # Ensure Rust / cargo. Honor CARGO_HOME (rustup respects it); fall back to the
+  # default ~/.cargo. This is the same location the install dir is derived from.
+  _cargo_env="${CARGO_HOME:-$HOME/.cargo}/env"
+  if ! command -v cargo >/dev/null 2>&1 && [ -f "$_cargo_env" ]; then
+    . "$_cargo_env"
   fi
   if ! command -v cargo >/dev/null 2>&1; then
-    spin "Installing Rust" sh -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y"
-    . "$HOME/.cargo/env"
+    # Download rustup-init and run it as two steps rather than `curl | sh`: a
+    # pipeline returns the exit code of the LAST command (sh), not curl, so a
+    # failed download (blocked network, DNS, TLS) would feed an empty script to
+    # sh, "succeed" with no ~/.cargo/env written, and only blow up later when we
+    # try to source it. Splitting them lets a download failure abort loudly here.
+    _rustup_init="$(mktemp 2>/dev/null || printf '%s' "${TMPDIR:-/tmp}/memo-rustup.$$")"
+    spin "Installing Rust" sh -c '
+      set -e
+      curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs -o "$1"
+      sh "$1" -y
+    ' _ "$_rustup_init" || die "Couldn't install Rust from https://sh.rustup.rs.
+  Check your network connection, or install Rust manually (https://rustup.rs), then re-run ./install.sh."
+    rm -f "$_rustup_init" 2>/dev/null || true
+    if [ -f "$_cargo_env" ]; then
+      . "$_cargo_env"
+    fi
+    if ! command -v cargo >/dev/null 2>&1; then
+      die "Rust was installed but 'cargo' isn't on PATH.
+  Open a new terminal (or run: . \"$_cargo_env\"), then re-run ./install.sh."
+    fi
   fi
 
   # Ensure build prerequisites for whisper.cpp (compiled via CMake at build time).
@@ -476,6 +510,70 @@ build_from_source() {
         Darwin) die "cmake not found. Run: brew install cmake, then re-run ./install.sh." ;;
         *)      die "cmake not found. Install cmake with your package manager, then re-run ./install.sh." ;;
       esac
+    fi
+  fi
+
+  # Linux source builds link against ALSA through cpal's alsa-sys crate, which
+  # uses pkg-config to locate the ALSA development headers at build time. The
+  # earlier ALSA step installs only the runtime library (libasound.so.2), so a
+  # from-source build additionally needs pkg-config and the -dev headers.
+  if [ "$OS" != "Darwin" ]; then
+    if ! command -v pkg-config >/dev/null 2>&1; then
+      spin "Installing pkg-config" _pkg_install pkg-config pkgconf-pkg-config pkgconf pkgconf || true
+    fi
+    if ! command -v pkg-config >/dev/null 2>&1; then
+      die "pkg-config not found — required to build audio support.
+  Install it and re-run ./install.sh (Debian / Ubuntu: sudo apt-get install pkg-config)."
+    fi
+    if ! pkg-config --exists alsa 2>/dev/null; then
+      spin "Installing ALSA development headers" \
+        _pkg_install libasound2-dev alsa-lib-devel alsa-lib alsa-lib-dev || true
+    fi
+    if ! pkg-config --exists alsa 2>/dev/null; then
+      die "ALSA development headers (alsa.pc) not found — required to build audio support.
+  Install them and re-run ./install.sh:
+    Debian / Ubuntu: sudo apt-get install libasound2-dev
+    Fedora / RHEL:   sudo dnf install alsa-lib-devel
+    Arch:            sudo pacman -S alsa-lib
+    Alpine:          sudo apk add alsa-lib-dev"
+    fi
+  fi
+
+  # whisper-rs generates its FFI bindings with bindgen, which loads libclang
+  # (from LLVM) at build time — separate from the C/C++ compiler and cmake above
+  # (those build whisper.cpp itself). Ensure a libclang shared library exists and
+  # point bindgen at it via LIBCLANG_PATH, since on some distros it lives in an
+  # llvm-* dir that isn't on the default loader path.
+  if [ "$OS" != "Darwin" ]; then
+    # Print the directory holding a usable libclang shared object, or nothing.
+    _find_libclang_dir() {
+      for _d in \
+        /usr/lib /usr/lib64 \
+        /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu \
+        /usr/lib/llvm-*/lib /usr/lib64/llvm-*/lib /usr/lib/llvm*/lib; do
+        for _f in "$_d"/libclang.so "$_d"/libclang.so.* "$_d"/libclang-*.so*; do
+          [ -e "$_f" ] && { dirname "$_f"; return 0; }
+        done
+      done
+      return 1
+    }
+    if [ -z "${LIBCLANG_PATH:-}" ] && ! _find_libclang_dir >/dev/null 2>&1; then
+      spin "Installing libclang (for bindgen)" \
+        _pkg_install libclang-dev clang-devel clang clang-dev || true
+    fi
+    if [ -z "${LIBCLANG_PATH:-}" ]; then
+      _clang_dir="$(_find_libclang_dir 2>/dev/null || true)"
+      if [ -n "$_clang_dir" ]; then
+        export LIBCLANG_PATH="$_clang_dir"
+        info "Using libclang at $LIBCLANG_PATH"
+      else
+        die "libclang not found — required to build whisper bindings (bindgen).
+  Install it and re-run ./install.sh:
+    Debian / Ubuntu: sudo apt-get install libclang-dev
+    Fedora / RHEL:   sudo dnf install clang-devel
+    Arch:            sudo pacman -S clang
+    Alpine:          sudo apk add clang-dev"
+      fi
     fi
   fi
 
@@ -513,6 +611,7 @@ print_summary() {
 # ── main ──────────────────────────────────────────────────────────────────────
 # When invoked from a local clone (Cargo.toml present alongside this script),
 # build from source so the installed binary always reflects local changes.
+if [ "${MEMO_INSTALL_LIB:-0}" != "1" ]; then
 _SCRIPT_DIR="$(cd "$(dirname "${0:-}")" 2>/dev/null && pwd)" || _SCRIPT_DIR=""
 _IS_LOCAL_CLONE=0
 [ -n "$_SCRIPT_DIR" ] && [ -f "$_SCRIPT_DIR/Cargo.toml" ] && _IS_LOCAL_CLONE=1
@@ -543,8 +642,73 @@ fi
 
 install_man_page
 
+fi  # end MEMO_INSTALL_LIB guard: main install
+
 # ── choose the local LLM backend (mlx-lm or Ollama) ───────────────────────────
 is_interactive() { [ -e /dev/tty ] && [ -t 1 ]; }
+
+# Default models offered for pre-download during setup. Keep in sync with the
+# config defaults (config.example.toml / src/config.rs default_* helpers).
+MLX_DEFAULT_MODEL="mlx-community/Qwen2.5-0.5B-Instruct-4bit"   # ~300 MB
+OLLAMA_DEFAULT_MODEL="llama3.1"                                # ~4.7 GB
+
+# State for a background model download, so print_summary can report on it.
+_MODEL_DL_STARTED=0
+_MODEL_DL_PID=""
+_MODEL_DL_NAME=""
+_MODEL_DL_LOG=""
+
+_model_dl_log_path() {
+  printf '%s/memo/model-download.log' "${XDG_CONFIG_HOME:-$HOME/.config}"
+}
+
+# Pre-download an Ollama model in a detached background job, so the rest of the
+# install proceeds immediately. Ensures a server is reachable (starting a
+# temporary one if none is, then stopping it), pulls, and logs to a file.
+_download_ollama_model_bg() {
+  _MODEL_DL_LOG="$(_model_dl_log_path)"
+  mkdir -p "$(dirname "$_MODEL_DL_LOG")" 2>/dev/null || true
+  : >"$_MODEL_DL_LOG" 2>/dev/null || true
+  # nohup so the pull survives the installer exiting; $1 = model.
+  nohup sh -c '
+    model="$1"; log="$2"; started=0
+    if ! curl -fsS http://localhost:11434/api/version >/dev/null 2>&1; then
+      ollama serve >>"$log" 2>&1 &
+      serve_pid=$!; started=1
+      i=0
+      while [ "$i" -lt 60 ]; do
+        curl -fsS http://localhost:11434/api/version >/dev/null 2>&1 && break
+        sleep 0.5; i=$((i + 1))
+      done
+    fi
+    ollama pull "$model" >>"$log" 2>&1; rc=$?
+    [ "$started" = "1" ] && kill "$serve_pid" >/dev/null 2>&1
+    if [ "$rc" -eq 0 ]; then echo "DONE: $model" >>"$log"
+    else echo "FAILED: $model (exit $rc)" >>"$log"; fi
+    exit "$rc"
+  ' _ "$1" "$_MODEL_DL_LOG" >/dev/null 2>&1 &
+  _MODEL_DL_PID=$!; _MODEL_DL_STARTED=1; _MODEL_DL_NAME="$1"
+}
+
+# Pre-download an MLX model (a Hugging Face repo) in a detached background job
+# via huggingface_hub, which ships as a dependency of mlx-lm. $1 = model repo.
+_download_mlx_model_bg() {
+  _MODEL_DL_LOG="$(_model_dl_log_path)"
+  mkdir -p "$(dirname "$_MODEL_DL_LOG")" 2>/dev/null || true
+  : >"$_MODEL_DL_LOG" 2>/dev/null || true
+  nohup python3 -c '
+import sys
+model = sys.argv[1]
+try:
+    from huggingface_hub import snapshot_download
+    snapshot_download(model)
+    print("DONE: %s" % model)
+except Exception as e:
+    print("FAILED: %s (%s)" % (model, e))
+    sys.exit(1)
+' "$1" >>"$_MODEL_DL_LOG" 2>&1 &
+  _MODEL_DL_PID=$!; _MODEL_DL_STARTED=1; _MODEL_DL_NAME="$1"
+}
 
 # pip/uv install of mlx-lm, trying whichever installer is available.
 _pip_install_mlx() {
@@ -567,34 +731,52 @@ setup_mlx() {
     warn "mlx-lm runs on Apple Silicon only — use Ollama on this platform instead."
     return 0
   fi
+  _have_mlx=0
   if python3 -c "import mlx_lm" 2>/dev/null; then
     ok "mlx-lm already installed."
-    return 0
-  fi
-  info "${BOLD}mlx-lm${RESET} is the on-device AI server for Apple Silicon."
-  if is_interactive && ask "Install mlx-lm now?" Y; then
-    _pip_install_mlx && ok "mlx-lm installed." \
-      || warn "mlx-lm install failed. Try manually:  pip install mlx-lm"
+    _have_mlx=1
   else
-    info "Install it later with:  pip install mlx-lm"
+    info "${BOLD}mlx-lm${RESET} is the on-device AI server for Apple Silicon."
+    if is_interactive && ask "Install mlx-lm now?" Y; then
+      if _pip_install_mlx; then ok "mlx-lm installed."; _have_mlx=1
+      else warn "mlx-lm install failed. Try manually:  pip install mlx-lm"; fi
+    else
+      info "Install it later with:  pip install mlx-lm"
+    fi
+  fi
+
+  # Offer to pre-download the default model (needs mlx-lm's huggingface_hub).
+  # Skip in non-interactive runs so we never start a large download unprompted.
+  if [ "$_have_mlx" = "1" ] && is_interactive; then
+    if ask "Download the default model ($MLX_DEFAULT_MODEL, ~300 MB) now in the background?" N; then
+      _download_mlx_model_bg "$MLX_DEFAULT_MODEL"
+      ok "Downloading $MLX_DEFAULT_MODEL in the background — install continues."
+    else
+      info "Skipped. memo will fetch it on your first refine (Ctrl+R)."
+    fi
   fi
 }
 
 setup_ollama() {
+  _have_ollama=0
   if command -v ollama >/dev/null 2>&1; then
     ok "Ollama already installed at $(command -v ollama)"
+    _have_ollama=1
   else
     warn "Ollama is not installed."
     if [ "$OS" = "Darwin" ] && command -v brew >/dev/null 2>&1 && is_interactive && ask "Install Ollama now with Homebrew?" Y; then
-      spin "Installing Ollama with Homebrew" brew install ollama && ok "Ollama installed." \
-        || warn "Ollama install failed. Install it from:  https://ollama.com/download"
+      if spin "Installing Ollama with Homebrew" brew install ollama; then
+        ok "Ollama installed."; _have_ollama=1
+      else
+        warn "Ollama install failed. Install it from:  https://ollama.com/download"
+      fi
     elif [ "$OS" = "Linux" ]; then
       info "Install Ollama with:  curl -fsSL https://ollama.com/install.sh | sh"
     else
       info "Install Ollama from:  https://ollama.com/download"
     fi
   fi
-  info "Then pull a model:  ollama pull llama3.1"
+  info "Then pull a model:  ollama pull $OLLAMA_DEFAULT_MODEL"
 
   # Point memo at Ollama by writing a config — but never clobber an existing one.
   _cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}/memo"
@@ -613,6 +795,17 @@ model    = "llama3.1"
 auto_start_server = true
 EOF
     ok "Configured memo to use Ollama  ($_cfg_file)"
+  fi
+
+  # Offer to pull the default model now (needs the ollama binary present).
+  # Skip in non-interactive runs so we never start a multi-GB pull unprompted.
+  if [ "$_have_ollama" = "1" ] && is_interactive; then
+    if ask "Download the default model ($OLLAMA_DEFAULT_MODEL, ~4.7 GB) now in the background?" N; then
+      _download_ollama_model_bg "$OLLAMA_DEFAULT_MODEL"
+      ok "Downloading $OLLAMA_DEFAULT_MODEL in the background — install continues."
+    else
+      info "Skipped. Pull it later with:  ollama pull $OLLAMA_DEFAULT_MODEL"
+    fi
   fi
 }
 
@@ -745,10 +938,24 @@ setup_backend() {
   esac
 }
 
+if [ "${MEMO_INSTALL_LIB:-0}" != "1" ]; then
+
 setup_backend
 
 # ── done ──────────────────────────────────────────────────────────────────────
 print_summary
+if [ "$_MODEL_DL_STARTED" = "1" ]; then
+  if kill -0 "$_MODEL_DL_PID" 2>/dev/null; then
+    info "Model ${BOLD}$_MODEL_DL_NAME${RESET} is still downloading in the background."
+    info "It keeps going after this exits — watch it with:  tail -f \"$_MODEL_DL_LOG\""
+  elif grep -q '^DONE:' "$_MODEL_DL_LOG" 2>/dev/null; then
+    ok "Model $_MODEL_DL_NAME downloaded and ready."
+  else
+    warn "Model $_MODEL_DL_NAME download didn't finish — see $_MODEL_DL_LOG"
+  fi
+fi
 if [ "$SOURCE_BUILD" = "1" ]; then
   info "You may need to open a new terminal first (or run: source \"\$HOME/.cargo/env\")."
 fi
+
+fi  # end MEMO_INSTALL_LIB guard: backend setup / done

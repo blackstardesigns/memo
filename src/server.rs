@@ -44,6 +44,15 @@ impl ManagedServer {
         if !cfg.auto_start_server {
             return Ok(None);
         }
+        // Refuse to launch with no model: mlx_lm.server accepts an empty
+        // `--model` but then crashes on every request, so the server would come
+        // up looking healthy and hang every refine until the client's timeout.
+        if cfg.model.trim().is_empty() {
+            bail!(
+                "`model` is empty in config.toml — set it to the model to run, \
+                 or run `memo --setup` to reconfigure"
+            );
+        }
         let port = config::url_port(&cfg.base_url).unwrap_or(default_port(cfg.provider));
 
         // Re-attach to a server we left running in a previous session so we can
@@ -422,6 +431,26 @@ fn port_is_open(port: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression: launching with an empty `model` must be refused up front.
+    /// mlx_lm.server accepts an empty --model but then crashes on every
+    /// request, which the client experiences as a hang until its timeout.
+    #[test]
+    fn start_refuses_empty_model() {
+        let cfg = Config {
+            model: "   ".to_string(),
+            auto_start_server: true,
+            ..Config::default()
+        };
+        let err = match ManagedServer::start(&cfg) {
+            Err(e) => e,
+            Ok(_) => panic!("an empty model must refuse to launch a server"),
+        };
+        assert!(
+            err.to_string().contains("model"),
+            "error must name the `model` key, got: {err:#}"
+        );
+    }
 
     #[test]
     fn command_is_server_matches_only_real_servers() {

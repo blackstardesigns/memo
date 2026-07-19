@@ -114,13 +114,13 @@ fn refine_blocking(
         Err(ureq::Error::Status(code, resp)) => {
             let detail = resp.into_string().unwrap_or_default();
             bail!(
-                "The AI server at {url} returned an error (HTTP {code}). Try `memo setup` to reconfigure.\n\n{}",
+                "The AI server at {url} returned an error (HTTP {code}). Try `memo --setup` to reconfigure.\n\n{}",
                 detail.trim()
             );
         }
         Err(e) => {
             return Err(anyhow!(
-                "Couldn't reach the AI server at {url}. Is it running? Try `memo setup` to reconfigure.\n\n{e}"
+                "Couldn't reach the AI server at {url}. Is it running? Try `memo --setup` to reconfigure.\n\n{e}"
             ))
         }
     };

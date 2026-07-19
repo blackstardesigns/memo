@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::style::Style;
 use tui_textarea::TextArea;
 
-use crate::config::{self, Config};
+use crate::config::{self, Config, Provider};
 use crate::dictation::{self, DictationCmd, DictationMsg, DictationStatus};
 use crate::llm::{self, RefineMsg};
 use crate::note::{self, Folder, Note};
@@ -86,6 +86,11 @@ pub enum Modal {
     ConfirmDeleteFolder(String),
     Error(String),
     Info(String),
+    /// Shown when a refine is attempted but the local AI backend isn't ready
+    /// (server never started / can't be reached) — typically because the user
+    /// skipped `memo --setup` and hasn't installed MLX/Ollama or the model.
+    /// Carries provider-specific install + model-download guidance.
+    SetupNeeded(String),
     TitleEdit {
         buf: String,
         cursor: usize,
@@ -297,6 +302,9 @@ pub struct App {
 
     refine_rx: Option<Receiver<RefineMsg>>,
     refine_status: RefineStatus,
+    /// When `refine_status` is `Done`, the time at which it should revert to
+    /// `Idle` so the "Done ✓" footer indicator doesn't linger forever.
+    refine_done_clear_at: Option<Instant>,
     spinner_frame: usize,
 
     /// The local model server whose lifetime we own. In load-at-startup mode this
@@ -375,6 +383,7 @@ impl App {
             modal: Modal::None,
             status: String::new(),
             status_clear_at: None,
+            refine_done_clear_at: None,
             refine_rx: None,
             refine_status: RefineStatus::Idle,
             spinner_frame: 0,
@@ -553,6 +562,15 @@ impl App {
                 self.status_clear_at = None;
             }
         }
+        // Auto-clear the "Done ✓" refine indicator so it doesn't linger forever.
+        if let Some(at) = self.refine_done_clear_at {
+            if Instant::now() >= at {
+                if self.refine_status == RefineStatus::Done {
+                    self.refine_status = RefineStatus::Idle;
+                }
+                self.refine_done_clear_at = None;
+            }
+        }
         // On-demand mode: shut the model server down once it has been idle long
         // enough, freeing its memory until the next refine.
         if let Some(deadline) = self.server_idle_deadline {
@@ -633,6 +651,7 @@ impl App {
                     None => {
                         self.dirty = false;
                         self.refine_status = RefineStatus::Done;
+                        self.refine_done_clear_at = Some(Instant::now() + Duration::from_secs(3));
                     }
                 }
             }
@@ -919,6 +938,53 @@ impl App {
         self.start_refine_impl(prompt);
     }
 
+    /// Friendly, provider-specific guidance shown (instead of a raw server error)
+    /// when a refine is attempted but the local AI backend never came up — the
+    /// usual cause being that setup was skipped, so the model runner or the model
+    /// itself isn't installed yet.
+    fn setup_needed_message(&self) -> String {
+        let model = &self.cfg.model;
+        match self.cfg.provider {
+            Provider::Mlx => format!(
+                "memo refines notes with a local AI model, but the MLX server \
+isn't running.\n\n\
+To enable refinement:\n\
+  1. Install the MLX runner:\n\
+       pip install mlx-lm\n\
+  2. The default model downloads automatically on your first refine:\n\
+       {model}\n\n\
+Then press Ctrl+R again. Run `memo --setup` to choose or reconfigure a backend."
+            ),
+            Provider::Ollama => format!(
+                "memo refines notes with a local AI model, but the Ollama server \
+isn't running.\n\n\
+To enable refinement:\n\
+  1. Install Ollama:\n\
+       https://ollama.com/download\n\
+  2. Download the default model:\n\
+       ollama pull {model}\n\n\
+Then press Ctrl+R again. Run `memo --setup` to choose or reconfigure a backend."
+            ),
+        }
+    }
+
+    /// Like [`setup_needed_message`], but leads with the *actual* server error
+    /// (its reason and the tail of the server log) so a "wrong Python / set venv"
+    /// failure is distinguishable from "the runner isn't installed at all". The
+    /// generic setup guidance follows below it.
+    ///
+    /// [`setup_needed_message`]: Self::setup_needed_message
+    fn setup_needed_message_with_detail(&self, detail: &str) -> String {
+        let detail = detail.trim();
+        if detail.is_empty() {
+            return self.setup_needed_message();
+        }
+        format!(
+            "{detail}\n\n────────────────────\n\n{}",
+            self.setup_needed_message()
+        )
+    }
+
     fn start_refine_custom(&mut self, prompt: String) {
         self.start_refine_impl(prompt);
     }
@@ -927,10 +993,27 @@ impl App {
         if self.is_refining() || self.editing.is_none() {
             return;
         }
-        // If the managed server failed to start at launch, surface that error now
-        // rather than sending a request that is guaranteed to fail.
-        if let Some(err) = self.server_start_error.clone() {
-            self.modal = Modal::Error(err);
+        // An empty `model` can never refine: the managed MLX server launches
+        // model-less and then crashes on every request, which shows up here as a
+        // spinner that hangs until the timeout (seen in the wild after a
+        // hand-edited config.toml). Fail fast with guidance instead.
+        if self.cfg.model.trim().is_empty() {
+            self.modal = Modal::SetupNeeded(
+                "memo can't refine because `model` is empty in config.toml.\n\n\
+Set it to the model your server should run, e.g.\n\
+  model = \"mlx-community/Qwen2.5-0.5B-Instruct-4bit\"   (MLX)\n\
+  model = \"qwen2.5:0.5b\"                                (Ollama)\n\n\
+Run `memo config --path` to locate the file, or `memo --setup` to reconfigure."
+                    .to_string(),
+            );
+            return;
+        }
+        // If the managed server failed to start at launch, the backend isn't ready
+        // (usually setup was skipped, or `python3` on PATH lacks mlx-lm). Show the
+        // ACTUAL failure (reason + log tail) alongside the setup guidance, rather
+        // than sending a request that is guaranteed to fail.
+        if let Some(detail) = self.server_start_error.clone() {
+            self.modal = Modal::SetupNeeded(self.setup_needed_message_with_detail(&detail));
             return;
         }
         // Refine whatever is currently in the editor (original, or an already-refined
@@ -944,10 +1027,7 @@ impl App {
         // On-demand mode: spin the server up now (no-op when it is already running
         // or managed eagerly). A launch failure aborts the refine with an error.
         if let Err(e) = self.ensure_server_started() {
-            self.modal = Modal::Error(format!(
-                "Couldn't start the {} AI server:\n\n{e:#}",
-                self.cfg.provider.label()
-            ));
+            self.modal = Modal::SetupNeeded(self.setup_needed_message_with_detail(&format!("{e:#}")));
             return;
         }
         // When we manage the server lazily, the model may still be loading, so wait
@@ -1758,7 +1838,8 @@ impl App {
     fn on_key_modal(&mut self, key: KeyEvent) {
         // Take ownership so we can freely call &mut self methods inside the arms.
         match std::mem::replace(&mut self.modal, Modal::None) {
-            Modal::Help | Modal::Error(_) | Modal::Info(_) | Modal::None => {}
+            Modal::Help | Modal::Error(_) | Modal::Info(_) | Modal::SetupNeeded(_) | Modal::None => {
+            }
             Modal::ConfirmQuit => {
                 if matches!(key.code, KeyCode::Char('y') | KeyCode::Enter) {
                     self.should_quit = true;
@@ -2977,6 +3058,40 @@ mod refine_save_tests {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::mpsc;
 
+    /// Regression: an empty `model` in config.toml (seen in the wild after a
+    /// hand-edited config moved the model name into `api_key`) must fail fast
+    /// with guidance — not send a request that hangs until the timeout.
+    #[test]
+    fn refine_with_empty_model_fails_fast_with_guidance() {
+        let dir = crate::testutil::TempDir::new("ant-empty-model");
+        let store = Store::new(dir.to_path_buf()).unwrap();
+        let cfg = Config {
+            model: String::new(),
+            auto_start_server: false,
+            ..Config::default()
+        };
+        let mut app = App::new(cfg, store);
+        app.test_temp_guard = Some(dir);
+        app.new_note();
+        app.textarea.insert_str("raw note text");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+
+        assert!(
+            !app.is_refining(),
+            "no refine request may be spawned without a model"
+        );
+        match &app.modal {
+            Modal::SetupNeeded(msg) => {
+                assert!(
+                    msg.contains("model"),
+                    "guidance must name the `model` key, got: {msg}"
+                );
+            }
+            _ => panic!("expected SetupNeeded guidance modal"),
+        }
+    }
+
     #[test]
     fn failed_save_after_refine_keeps_buffer_dirty() {
         let dir = crate::testutil::TempDir::new("ant-refine-save");
@@ -3009,6 +3124,49 @@ mod refine_save_tests {
         app.test_temp_guard = Some(dir);
         app.autosave();
         assert!(!app.dirty, "a subsequent successful save must clear dirty");
+    }
+
+    #[test]
+    fn skipped_setup_shows_install_guidance_instead_of_a_raw_server_error() {
+        let dir = crate::testutil::TempDir::new("ant-setup-needed");
+        let store = Store::new(dir.to_path_buf()).unwrap();
+        let mut app = App::new(Config::default(), store);
+        app.test_temp_guard = Some(dir);
+
+        // Simulate a launch failure recorded at startup (setup skipped, MLX not
+        // installed), then a refine attempt via Ctrl+R.
+        app.server_start_error = Some("the MLX AI server exited immediately".into());
+        app.new_note();
+        app.textarea.insert_str("some raw note text");
+        app.start_refine();
+
+        match &app.modal {
+            Modal::SetupNeeded(msg) => {
+                assert!(msg.contains("pip install mlx-lm"), "should tell the MLX user how to install: {msg}");
+                assert!(msg.contains("memo --setup"), "should reference the correct setup command: {msg}");
+                assert!(
+                    msg.contains("the MLX AI server exited immediately"),
+                    "must surface the actual server error, not hide it behind generic guidance: {msg}"
+                );
+            }
+            _ => panic!("expected a SetupNeeded modal after a refine with an unstarted server"),
+        }
+        // A guidance modal must not report the refine as failed/completed.
+        assert!(matches!(app.refine_status, RefineStatus::Idle));
+    }
+
+    #[test]
+    fn setup_needed_message_is_provider_specific() {
+        let dir = crate::testutil::TempDir::new("ant-setup-msg");
+        let store = Store::new(dir.to_path_buf()).unwrap();
+        let mut cfg = Config::default();
+        cfg.provider = Provider::Ollama;
+        cfg.model = "qwen2.5:0.5b".into();
+        let mut app = App::new(cfg, store);
+        app.test_temp_guard = Some(dir);
+        let msg = app.setup_needed_message();
+        assert!(msg.contains("ollama pull qwen2.5:0.5b"), "Ollama guidance must name the pull command: {msg}");
+        assert!(!msg.contains("pip install"), "Ollama guidance must not mention MLX: {msg}");
     }
 
     #[test]
