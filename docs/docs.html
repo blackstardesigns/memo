@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Docs — memo</title>
+<meta name="description" content="memo documentation — installation, keyboard reference, dictation, and the full configuration guide.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23ffff01'/%3E%3Cstop offset='.5' stop-color='%23ffaf00'/%3E%3Cstop offset='1' stop-color='%23ff5f00'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='7' fill='%230f151d'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='19' font-weight='bold' text-anchor='middle' fill='url(%23g)'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<div class="glow-field" aria-hidden="true"></div>
+<div class="grid-field" aria-hidden="true"></div>
+
+<nav class="nav">
+  <div class="nav-inner">
+    <a class="nav-logo" href="index.html">memo</a>
+    <div class="nav-links">
+      <a href="index.html#features">Features</a>
+      <a href="index.html#install">Install</a>
+      <a href="docs.html" class="active">Docs</a>
+      <a href="https://github.com/blackstardesigns/memo">GitHub</a>
+      <a class="nav-cta" href="index.html#install">Get memo</a>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap docs-shell">
+
+  <aside class="docs-sidebar">
+    <div class="group">Getting started</div>
+    <a href="#installation">Installation</a>
+    <a href="#requirements">Requirements</a>
+    <a href="#quick-start">Quick start</a>
+    <div class="group">Using memo</div>
+    <a href="#keyboard">Keyboard reference</a>
+    <a href="#dictation">Dictation</a>
+    <a href="#local-ai">Local AI setup</a>
+    <div class="group">Configuration</div>
+    <a href="#configuration">Config file</a>
+    <a href="#llm-options">Model &amp; server</a>
+    <a href="#dictation-options">Dictation options</a>
+    <a href="#refine-prompt">Refine prompt</a>
+    <a href="#theme">Theme &amp; colors</a>
+    <div class="group">Reference</div>
+    <a href="#file-locations">File locations</a>
+    <a href="#cli">Command line</a>
+    <a href="#build-from-source">Build from source</a>
+  </aside>
+
+  <main class="docs-content">
+    <h1>Documentation</h1>
+    <p class="lead">Everything you need to install, use, and configure memo — private, keyboard-first notes that run in any terminal, multiplexer, or SSH session, with AI that never leaves your machine.</p>
+
+    <section id="installation">
+      <h2>Installation<a class="hash" href="#installation">#</a></h2>
+      <h3>macOS / Linux</h3>
+      <div class="codeblock"><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh<button class="copy-btn" data-copy="curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
+      <h3>Windows (PowerShell)</h3>
+      <div class="codeblock"><span class="prompt">PS&gt;</span> [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex<button class="copy-btn" data-copy="[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
+      <p>The <code>Tls12</code> prefix lets Windows PowerShell 5.1 (the default on Windows 10/11) reach GitHub — without it the fetch can fail with a TLS error.</p>
+      <p>Prefer a manual install? Grab a <a href="https://github.com/blackstardesigns/memo/releases">prebuilt binary</a>. For the latest pre-release, append <code>-s -- --pre</code> to the curl command, or set <code>$env:MEMO_INSTALL_PRE = '1'</code> before running the PowerShell one.</p>
+    </section>
+
+    <section id="requirements">
+      <h2>Requirements<a class="hash" href="#requirements">#</a></h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Platform</th><th>AI backend</th></tr></thead>
+          <tbody>
+            <tr><td>macOS Apple Silicon</td><td>MLX default, Ollama optional</td></tr>
+            <tr><td>macOS Intel</td><td>Ollama</td></tr>
+            <tr><td>Linux x86_64 / arm64</td><td>Ollama</td></tr>
+            <tr><td>Windows x86_64</td><td>Ollama</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>For Linux dictation support (optional — memo installs and runs fine without it; only voice capture is unavailable), install ALSA:</p>
+      <div class="codeblock"><span class="prompt">$</span> sudo apt-get install libasound2t64  <span class="comment"># Ubuntu 24.04+</span>
+<span class="prompt">$</span> sudo apt-get install libasound2     <span class="comment"># older Debian / Ubuntu</span>
+<span class="prompt">$</span> sudo dnf install alsa-lib           <span class="comment"># Fedora / RHEL</span>
+<span class="prompt">$</span> sudo pacman -S alsa-lib             <span class="comment"># Arch</span></div>
+    </section>
+
+    <section id="quick-start">
+      <h2>Quick start<a class="hash" href="#quick-start">#</a></h2>
+      <p>Open a new terminal and run:</p>
+      <div class="codeblock"><span class="prompt">$</span> memo<button class="copy-btn" data-copy="memo" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
+      <p>Press <kbd>n</kbd> for a new note, type your rough thought, then <kbd>Ctrl+R</kbd> to refine it with AI. <kbd>Tab</kbd> flips between your original and the refined version. <kbd>Esc</kbd> saves and takes you back to the list.</p>
+    </section>
+
+    <section id="keyboard">
+      <h2>Keyboard reference<a class="hash" href="#keyboard">#</a></h2>
+      <p><kbd>Ctrl+C</kbd> / <kbd>Ctrl+Q</kbd> quit immediately from anywhere — any screen, any modal — with no confirmation prompt (notes are already saved). <kbd>q</kbd> / <kbd>Esc</kbd> on the list view ask first.</p>
+      <h3>List view</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Key</th><th>Action</th></tr></thead>
+          <tbody>
+            <tr><td><kbd>n</kbd></td><td>New note</td></tr>
+            <tr><td><kbd>Ctrl+F</kbd></td><td>New folder</td></tr>
+            <tr><td><kbd>m</kbd></td><td>Move note to a folder</td></tr>
+            <tr><td><kbd>Enter</kbd> / <kbd>o</kbd></td><td>Open note or enter folder</td></tr>
+            <tr><td><kbd>/</kbd></td><td>Search</td></tr>
+            <tr><td><kbd>↑ ↓ ← →</kbd></td><td>Move selection</td></tr>
+            <tr><td><kbd>x</kbd></td><td>Delete note or folder</td></tr>
+            <tr><td><kbd>Ctrl+E</kbd></td><td>Export to <code>.md</code></td></tr>
+            <tr><td><kbd>d</kbd></td><td>Toggle drawer</td></tr>
+            <tr><td><kbd>Ctrl+H</kbd></td><td>Help</td></tr>
+            <tr><td><kbd>q</kbd> / <kbd>Esc</kbd></td><td>Quit</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>Editor</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Key</th><th>Action</th></tr></thead>
+          <tbody>
+            <tr><td><kbd>Ctrl+R</kbd></td><td>Refine note with AI</td></tr>
+            <tr><td><kbd>Ctrl+P</kbd></td><td>Refine with a custom one-off prompt</td></tr>
+            <tr><td><kbd>Ctrl+M</kbd></td><td>Insert math symbol (∑ picker)</td></tr>
+            <tr><td><kbd>Tab</kbd></td><td>Switch original/refined view</td></tr>
+            <tr><td><kbd>Ctrl+T</kbd></td><td>Rename note</td></tr>
+            <tr><td><kbd>Ctrl+S</kbd></td><td>Save</td></tr>
+            <tr><td><kbd>Ctrl+E</kbd></td><td>Export to <code>.md</code></td></tr>
+            <tr><td><kbd>Ctrl+H</kbd></td><td>Help</td></tr>
+            <tr><td><kbd>F5</kbd></td><td>Dictation</td></tr>
+            <tr><td><kbd>Esc</kbd></td><td>Save &amp; back to list</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Notes autosave after you stop typing, when you switch views, and when you leave the editor.</p>
+    </section>
+
+    <section id="dictation">
+      <h2>Dictation<a class="hash" href="#dictation">#</a></h2>
+      <p>Press <kbd>F5</kbd> in the editor:</p>
+      <ul>
+        <li>Hold <kbd>F5</kbd> for push-to-talk — records while held, inserts on release</li>
+        <li>Double-press <kbd>F5</kbd> for continuous listening — each phrase is appended as you speak</li>
+        <li>Double-press again, or leave the editor, to stop</li>
+      </ul>
+      <p>Dictation runs locally using whisper.cpp. The first use downloads the speech model to <code>~/.local/share/memo/models/</code>.</p>
+      <div class="callout"><span class="icon">◆</span><p>On macOS, <kbd>F5</kbd> may be reserved for system dictation. Disable the macOS shortcut (System Settings → Keyboard → Dictation), enable standard function keys, or change <code>dictation_key</code> in the config. Hold-to-talk is crispest in terminals with the Kitty keyboard protocol (Ghostty, kitty, WezTerm, iTerm2); elsewhere a key-repeat heuristic is used.</p></div>
+    </section>
+
+    <section id="local-ai">
+      <h2>Local AI setup<a class="hash" href="#local-ai">#</a></h2>
+      <p>memo talks to a local OpenAI-compatible server — the installer sets one up for you. Both backends speak the same API, so refinement works the same either way.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Backend</th><th>Best for</th><th>Default port</th></tr></thead>
+          <tbody>
+            <tr><td>MLX</td><td>Apple Silicon Macs</td><td><code>8080</code></td></tr>
+            <tr><td>Ollama</td><td>macOS Intel, Linux, Windows, or Apple Silicon</td><td><code>11434</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>MLX on Apple Silicon</h3>
+      <p>The installer can install <code>mlx-lm</code> for you. Default model: <code>mlx-community/Qwen2.5-0.5B-Instruct-4bit</code>. Run manually if needed:</p>
+      <div class="codeblock"><span class="prompt">$</span> mlx_lm.server --model mlx-community/Qwen2.5-0.5B-Instruct-4bit --port 8080<button class="copy-btn" data-copy="mlx_lm.server --model mlx-community/Qwen2.5-0.5B-Instruct-4bit --port 8080" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
+      <h3>Ollama</h3>
+      <p>Install <a href="https://ollama.com">Ollama</a>, then pull a model:</p>
+      <div class="codeblock"><span class="prompt">$</span> ollama pull qwen2.5:0.5b<button class="copy-btn" data-copy="ollama pull qwen2.5:0.5b" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
+      <p>Set this in <code>~/.config/memo/config.toml</code>:</p>
+      <div class="codeblock"><span class="key">provider</span> = <span class="str">"ollama"</span>
+<span class="key">base_url</span> = <span class="str">"http://localhost:11434/v1"</span>
+<span class="key">model</span> = <span class="str">"qwen2.5:0.5b"</span></div>
+      <p>With <code>auto_start_server = true</code>, memo starts <code>ollama serve</code> when needed. If Ollama is already running, memo leaves it alone.</p>
+    </section>
+
+    <section id="configuration">
+      <h2>Config file<a class="hash" href="#configuration">#</a></h2>
+      <p>Config lives at <code>~/.config/memo/config.toml</code> and is auto-created on first launch. Edit values, then relaunch memo.</p>
+      <div class="codeblock"><span class="prompt">$</span> memo config --edit   <span class="comment"># open it in your editor</span>
+<span class="prompt">$</span> memo config --path   <span class="comment"># print its path</span></div>
+      <p>Colors accept names (e.g. <code>"yellow"</code>, <code>"darkgray"</code>), <code>"#rrggbb"</code> hex, a 0–255 palette index, or <code>"none"</code>/<code>"transparent"</code> for the terminal default. All options below are shown with their defaults.</p>
+    </section>
+
+    <section id="llm-options">
+      <h2>Model &amp; server<a class="hash" href="#llm-options">#</a></h2>
+
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">provider</span><span class="opt-default">default: <code>"mlx"</code></span></div>
+        <p>Which local backend to auto-start: <code>"mlx"</code> (Apple MLX) or <code>"ollama"</code>. Both speak the same OpenAI-compatible API — this only selects the server memo launches (see <code>auto_start_server</code>).</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">base_url</span><span class="opt-default">default: <code>"http://localhost:8080/v1"</code></span></div>
+        <p>OpenAI-compatible base URL of your local model server. MLX: <code>http://localhost:8080/v1</code>. Ollama: <code>http://localhost:11434/v1</code>.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">model</span><span class="opt-default">default: <code>"mlx-community/Qwen2.5-0.5B-Instruct-4bit"</code></span></div>
+        <p>Model name the server should use. MLX: an mlx-community repo. Ollama: a pulled model tag, e.g. <code>qwen2.5:0.5b</code> (run <code>ollama pull qwen2.5:0.5b</code> first).</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">api_key</span><span class="opt-default">default: <code>""</code></span></div>
+        <p>API key. Usually empty for a local MLX or Ollama server.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">data_dir</span><span class="opt-default">default: <code>""</code></span></div>
+        <p>Where notes are stored. Leave empty to use the platform default (<code>~/.local/share/memo/notes</code>). Supports a leading <code>~</code> for your home directory.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">temperature</span><span class="opt-default">default: <code>0.3</code></span></div>
+        <p>Sampling temperature used when refining a note.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">max_tokens</span><span class="opt-default">default: <code>2048</code></span></div>
+        <p>Maximum tokens the model may generate for a refinement.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">request_timeout_secs</span><span class="opt-default">default: <code>120</code></span></div>
+        <p>How long (in seconds) to wait for the model to respond.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">stop</span><span class="opt-default">default: <code>["&lt;|eot_id|&gt;", "&lt;|end_of_text|&gt;", …]</code></span></div>
+        <p>Stop sequences. Bigger instruct models sometimes keep generating past the end of their answer and leak chat-template markers. These sequences stop generation and are stripped from the output so they never reach your notes.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">auto_start_server</span><span class="opt-default">default: <code>true</code></span></div>
+        <p>When true, memo starts the server selected by <code>provider</code> for you on launch and shuts it down when you quit. If a server is already listening on that port, memo leaves it alone — so for Ollama you can keep this on even when the Ollama app is already running.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">server_on_demand</span><span class="opt-default">default: <code>false</code></span></div>
+        <p>When false, the server starts at launch and stays resident until you quit, so the model is always ready. Set to true to instead start it lazily on your first refine (<kbd>Ctrl+R</kbd>) and shut it back down once it has been idle — keeping the model out of memory until you actually use refinement. Only applies when <code>auto_start_server = true</code>.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">server_idle_timeout_secs</span><span class="opt-default">default: <code>120</code></span></div>
+        <p>On-demand mode only: how long to keep the server running after your last refine before shutting it down. <code>0</code> stops it immediately after each refine; a larger value keeps the model warm so repeated refines don't pay the reload cost.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">mlx_repo</span><span class="opt-default">default: <code>""</code> · MLX only</span></div>
+        <p>Where to launch the server from. Point at your local mlx-lm checkout if you run from source; leave empty to launch from the current directory.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">venv</span><span class="opt-default">default: <code>""</code> · MLX only</span></div>
+        <p>Virtualenv to run the server with. Either an absolute path / <code>~/path</code>, or a name relative to <code>mlx_repo</code> (e.g. <code>.venv</code>). Empty uses <code>python3</code> from PATH.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">show_shortcuts</span><span class="opt-default">default: <code>true</code></span></div>
+        <p>Show the keyboard-shortcuts hint bar along the bottom of the screen.</p>
+      </div>
+    </section>
+
+    <section id="dictation-options">
+      <h2>Dictation options<a class="hash" href="#dictation-options">#</a></h2>
+      <div class="callout"><span class="icon">◆</span><p><code>dictation_key</code> must stay a <strong>top-level</strong> key — keep it <em>above</em> the <code>[theme]</code> line in your config, or TOML treats it as part of <code>[theme]</code> and silently ignores it.</p></div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">dictation_key</span><span class="opt-default">default: <code>"F5"</code></span></div>
+        <p>The key that drives dictation in the editor: hold for push-to-talk, double-press to toggle continuous live listening. A function key like <code>"F5"</code> / <code>"f6"</code>, or a combo like <code>"ctrl+k"</code> / <code>"ctrl+space"</code>.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">dictation_model</span><span class="opt-default">default: <code>"base.en"</code></span></div>
+        <p>Which whisper.cpp model to use. The matching <code>ggml-&lt;model&gt;.bin</code> is downloaded on first use into <code>~/.local/share/memo/models/</code>. Options: <code>tiny.en</code> | <code>base.en</code> | <code>small.en</code> | <code>medium.en</code> | <code>large-v3</code> (drop <code>.en</code> for multilingual). Bigger = more accurate but slower and larger.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">dictation_model_path</span><span class="opt-default">default: <code>""</code></span></div>
+        <p>Explicit path to a GGML model file. Leave empty to use the managed cache above. Supports a leading <code>~</code>.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">dictation_language</span><span class="opt-default">default: <code>"en"</code></span></div>
+        <p>Spoken-language hint. Use a code like <code>"en"</code>, or <code>"auto"</code> to let whisper detect it.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">dictation_silence_ms</span><span class="opt-default">default: <code>700</code></span></div>
+        <p>Live listening: how much trailing silence (milliseconds) ends a phrase and triggers its transcription.</p>
+      </div>
+    </section>
+
+    <section id="refine-prompt">
+      <h2>Refine prompt<a class="hash" href="#refine-prompt">#</a></h2>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">refine_prompt</span><span class="opt-default">multi-line string</span></div>
+        <p>The single prompt used when you press <kbd>Ctrl+R</kbd>. The default instructs the model to fix grammar and phrasing, preserve meaning and voice exactly, organize for readability with Markdown structure, and output only the finished note. Customize it to change how refinement behaves — make it translate, summarize, or match your house style.</p>
+      </div>
+      <div class="codeblock"><span class="key">refine_prompt</span> = <span class="str">"""
+You are an editor that polishes rough notes. Improve the writing
+without changing what it says.
+...
+"""</span></div>
+    </section>
+
+    <section id="theme">
+      <h2>Theme &amp; colors<a class="hash" href="#theme">#</a></h2>
+      <p>UI colors and spacing live in the <code>[theme]</code> section. Colors accept names, <code>"#rrggbb"</code> hex, a 0–255 palette index, or <code>"none"</code>/<code>"transparent"</code> to use the terminal's default color.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Key</th><th>Default</th><th>What it colors</th></tr></thead>
+          <tbody>
+            <tr><td><code>accent</code></td><td><code>"yellow"</code></td><td>Selection highlight, search focus, accents</td></tr>
+            <tr><td><code>border</code></td><td><code>"#313244"</code></td><td>Default (unselected) borders</td></tr>
+            <tr><td><code>refined</code></td><td><code>"#313244"</code></td><td>Refined-view accents and the ✦ marker</td></tr>
+            <tr><td><code>title_fg</code></td><td><code>"yellow"</code></td><td>Editor title-bar text</td></tr>
+            <tr><td><code>title_bg</code></td><td><code>"none"</code></td><td>Editor title-bar background</td></tr>
+            <tr><td><code>footer_fg</code></td><td><code>"#313244"</code></td><td>Footer hint-bar text</td></tr>
+            <tr><td><code>footer_bg</code></td><td><code>"none"</code></td><td>Footer hint-bar background</td></tr>
+            <tr><td><code>status</code></td><td><code>"green"</code></td><td>Transient status messages</td></tr>
+            <tr><td><code>padding</code></td><td><code>2</code></td><td>Inner padding (cells) for the editor body and tiles</td></tr>
+            <tr><td><code>divider</code></td><td><code>"#313244"</code></td><td>Line separating the note header from content</td></tr>
+            <tr><td><code>rounded_tiles</code></td><td><code>true</code></td><td>Rounded corners on note tiles in the list view</td></tr>
+            <tr><td><code>meta</code></td><td><code>"#585b70"</code></td><td>Created/modified timestamps on tiles and in the editor</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="codeblock"><span class="key">[theme]</span>
+<span class="key">accent</span>  = <span class="str">"#ffaf00"</span>   <span class="comment"># go full memo-orange</span>
+<span class="key">border</span>  = <span class="str">"#313244"</span>
+<span class="key">status</span>  = <span class="str">"green"</span>
+<span class="key">padding</span> = 2</div>
+    </section>
+
+    <section id="file-locations">
+      <h2>File locations<a class="hash" href="#file-locations">#</a></h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Path</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>~/.config/memo/config.toml</code></td><td>User config (auto-created on first launch)</td></tr>
+            <tr><td><code>~/.config/memo/mlx-server.log</code></td><td>MLX / Ollama server stdout/stderr</td></tr>
+            <tr><td><code>~/.config/memo/mlx-server.pid</code></td><td>PID of the managed server process</td></tr>
+            <tr><td><code>~/.local/share/memo/notes/</code></td><td>Note files (<code>&lt;id&gt;.md</code>, <code>&lt;id&gt;.refined.md</code>) and <code>folders.json</code></td></tr>
+            <tr><td><code>~/.local/share/memo/models/</code></td><td>whisper.cpp GGML model files (e.g. <code>ggml-base.en.bin</code>)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Notes are plain Markdown with YAML frontmatter — portable without the app. Saves are atomic (write to a temp file, then rename), so a crash mid-write can't corrupt a note. Refined versions are stored as sidecar files next to the original.</p>
+    </section>
+
+    <section id="cli">
+      <h2>Command line<a class="hash" href="#cli">#</a></h2>
+      <div class="codeblock"><span class="prompt">$</span> memo                  <span class="comment"># launch the app</span>
+<span class="prompt">$</span> memo config --edit    <span class="comment"># open config in your editor</span>
+<span class="prompt">$</span> memo config --path    <span class="comment"># print the config path</span>
+<span class="prompt">$</span> memo --help           <span class="comment"># full command-line reference</span>
+<span class="prompt">$</span> man memo              <span class="comment"># manual page (installed by install.sh)</span></div>
+    </section>
+
+    <section id="build-from-source">
+      <h2>Build from source<a class="hash" href="#build-from-source">#</a></h2>
+      <div class="codeblock"><span class="prompt">$</span> git clone https://github.com/blackstardesigns/memo.git
+<span class="prompt">$</span> cd memo
+<span class="prompt">$</span> cargo run<button class="copy-btn" data-copy="git clone https://github.com/blackstardesigns/memo.git && cd memo && cargo run" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
+      <p>Requires, on every platform (<code>whisper-rs</code> compiles whisper.cpp at build time):</p>
+      <ul>
+        <li>Rust</li>
+        <li>CMake</li>
+        <li>C/C++ compiler</li>
+      </ul>
+      <p>Issues and pull requests are welcome — for larger changes, please <a href="https://github.com/blackstardesigns/memo/issues">open an issue</a> first so the approach can be discussed.</p>
+    </section>
+
+  </main>
+</div>
+
+<footer>
+  <div class="wrap footer-inner">
+    <div>
+      <div class="logo">memo</div>
+      <p>Your notes. Your machine. MIT licensed.</p>
+    </div>
+    <div class="footer-links">
+      <a href="index.html">Home</a>
+      <a href="https://github.com/blackstardesigns/memo">GitHub</a>
+      <a href="https://github.com/blackstardesigns/memo/releases">Releases</a>
+      <a href="https://github.com/blackstardesigns/memo/issues">Issues</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+document.querySelectorAll(".copy-btn").forEach(function (btn) {
+  btn.addEventListener("click", function () {
+    navigator.clipboard.writeText(btn.dataset.copy).then(function () {
+      btn.classList.add("copied");
+      var svg = btn.innerHTML;
+      btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><polyline points="20 6 9 17 4 12"/></svg>';
+      setTimeout(function () { btn.classList.remove("copied"); btn.innerHTML = svg; }, 1600);
+    });
+  });
+});
+
+// highlight sidebar link for the section in view
+var links = Array.prototype.slice.call(document.querySelectorAll(".docs-sidebar a"));
+var sections = links.map(function (a) { return document.querySelector(a.getAttribute("href")); });
+var spy = new IntersectionObserver(function (entries) {
+  entries.forEach(function (e) {
+    if (e.isIntersecting) {
+      links.forEach(function (a) { a.classList.remove("active"); });
+      var idx = sections.indexOf(e.target);
+      if (idx >= 0) links[idx].classList.add("active");
+    }
+  });
+}, { rootMargin: "-20% 0px -70% 0px" });
+sections.forEach(function (s) { if (s) spy.observe(s); });
+</script>
+</body>
+</html>

@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>memo — private, keyboard-first notes for your terminal</title>
+<meta name="description" content="memo is a terminal note-taking app for developers. AI refinement and dictation run 100% on your machine — no cloud, no account, no telemetry. Works in tmux, SSH, and any terminal you already use.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23ffff01'/%3E%3Cstop offset='.5' stop-color='%23ffaf00'/%3E%3Cstop offset='1' stop-color='%23ff5f00'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='7' fill='%230f151d'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='19' font-weight='bold' text-anchor='middle' fill='url(%23g)'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<div class="glow-field" aria-hidden="true"></div>
+<div class="grid-field" aria-hidden="true"></div>
+
+<nav class="nav">
+  <div class="nav-inner">
+    <a class="nav-logo" href="#">memo</a>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a href="docs.html">Docs</a>
+      <a href="https://github.com/blackstardesigns/memo">GitHub</a>
+      <a class="nav-cta" href="#install">Get memo</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero wrap">
+  <svg class="hero-mark" viewBox="-0.3 -0.3 24.6 8.8" role="img" aria-label="MEMO">
+    <defs>
+      <linearGradient id="mk-grad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="7">
+        <stop offset="0" stop-color="#ffff01"/><stop offset="0.2" stop-color="#ffff01"/>
+        <stop offset="0.2" stop-color="#ffd700"/><stop offset="0.4" stop-color="#ffd700"/>
+        <stop offset="0.4" stop-color="#ffaf00"/><stop offset="0.6" stop-color="#ffaf00"/>
+        <stop offset="0.6" stop-color="#ff8700"/><stop offset="0.8" stop-color="#ff8700"/>
+        <stop offset="0.8" stop-color="#ff5f00"/><stop offset="1" stop-color="#ff5f00"/>
+      </linearGradient>
+      <path id="mk-m" d="M0 0 H5 V7 H4 V1 H3 V5 H2 V1 H1 V7 H0 Z"/>
+      <path id="mk-e" d="M0 0 H5 V1 H1 V3 H4 V4 H1 V6 H5 V7 H0 Z"/>
+      <path id="mk-o" fill-rule="evenodd" d="M0 0 H5 V7 H0 Z M1 1 V6 H4 V1 Z"/>
+      <g id="mk-word">
+        <use href="#mk-m" x="0"/>
+        <use href="#mk-e" x="6"/>
+        <use href="#mk-m" x="12"/>
+        <use href="#mk-o" x="18"/>
+      </g>
+    </defs>
+    <use href="#mk-word" transform="translate(0.75 1.05)" fill="none" stroke="#ff8700" stroke-width="0.05" opacity="0.45"/>
+    <use href="#mk-word" transform="translate(0.42 0.6)" fill="none" stroke="#ffaf00" stroke-width="0.06" opacity="0.75"/>
+    <use href="#mk-word" fill="url(#mk-grad)"/>
+  </svg>
+  <h1>Notes for developers who live in the terminal — <span class="grad">refined by local AI</span>.</h1>
+  <p class="hero-sub">Private by design: no cloud, no account, no telemetry. Your notes are plain Markdown files that never leave your machine — and the AI runs there too.</p>
+
+  <div class="hero-badges">
+    <span class="badge"><b>100%</b> private</span>
+    <span class="badge">AI &amp; dictation <b>on-device</b></span>
+    <span class="badge">One <b>Rust</b> binary</span>
+    <span class="badge"><b>macOS</b> · Linux · Windows</span>
+    <span class="badge"><b>MIT</b> licensed</span>
+  </div>
+
+  <div class="install-pill">
+    <span class="prompt">$</span>
+    <code id="hero-cmd">curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh</code>
+    <button class="copy-btn" style="position:static" data-copy="curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh" aria-label="Copy install command">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+    </button></div>
+
+  <div class="hero-actions">
+    <a class="btn btn-primary" href="#install">Install in 30 seconds</a>
+    <a class="btn btn-ghost" href="docs.html">Read the docs</a>
+  </div>
+
+  <div class="terminal reveal">
+    <div class="terminal-bar">
+      <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+      <span class="title">tmux · 2:memo — ~/.local/share/memo/notes</span>
+    </div>
+    <div class="terminal-body"><span class="t-gold">MEMO</span> <span class="t-dim">· 12 notes · 3 folders</span>
+
+ <span class="t-sel">▸ standup-notes</span>          <span class="t-dim">2 min ago</span>
+ <span class="t-dim">▸</span> ideas-for-launch        <span class="t-dim">yesterday</span>
+ <span class="t-dim">▸</span> 📁 research             <span class="t-dim">4 notes</span>
+ <span class="t-dim">▸</span> grocery-run             <span class="t-dim">Tue</span>
+
+<span class="t-amber">✦ refining with local model…</span> <span class="t-green">done in 1.2s</span>
+
+<span class="t-dim">n</span> new  <span class="t-dim">/</span> search  <span class="t-amber">Ctrl+R</span> refine  <span class="t-dim">F5</span> dictate  <span class="t-dim">Ctrl+H</span> help <span class="cursor"></span></div>
+  </div>
+
+  <div class="runs-in reveal">
+    <span class="runs-in-label">If it runs a shell, it runs memo</span>
+    <div class="runs-in-list">
+      <span>tmux</span><span>zellij</span><span>SSH</span><span>Ghostty</span><span>kitty</span><span>WezTerm</span><span>iTerm2</span><span>Warp</span><span>Alacritty</span><span>you name it</span>
+    </div>
+  </div>
+</header>
+
+<section id="features">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="kicker">Why memo</span>
+      <h2>Capture a thought without leaving your flow</h2>
+      <p>Mid-debug idea, standup notes, a TODO from a code review — jot it in the next pane over. Everything runs on your machine: the editor, the AI, the speech model.</p>
+    </div>
+    <div class="features">
+      <div class="card card-wide reveal">
+        <div class="card-icon">🔒</div>
+        <div>
+          <h3>Private by architecture, not by policy</h3>
+          <p>There is no server to trust, no account to create, no telemetry to opt out of. Refinement and dictation run on your hardware, and your notes are files in your home directory. Nothing ever leaves your machine — because there's nowhere for it to go.</p>
+        </div>
+      </div>
+      <div class="card reveal">
+        <div class="card-icon">n_</div>
+        <h3>Keyboard-first TUI</h3>
+        <p>Press <code>n</code>, type, done. Vim-adjacent muscle memory, folders, search, and export — no mouse required, no Electron in sight.</p>
+      </div>
+      <div class="card reveal">
+        <div class="card-icon">✦</div>
+        <h3>Local AI refinement</h3>
+        <p><code>Ctrl+R</code> cleans up grammar and adds Markdown structure using a model on <em>your</em> machine (MLX or Ollama). The original is always kept, side by side.</p>
+      </div>
+      <div class="card reveal">
+        <div class="card-icon">🎙</div>
+        <h3>Offline dictation</h3>
+        <p>Hold <code>F5</code> for push-to-talk, double-press for continuous listening. Speech-to-text runs locally via whisper.cpp — nothing leaves your device.</p>
+      </div>
+      <div class="card reveal">
+        <div class="card-icon">.md</div>
+        <h3>Plain Markdown, no lock-in</h3>
+        <p>YAML frontmatter, atomic saves, fully portable. <code>grep</code> them, pipe them, commit them to a repo — your notes are readable in any editor, forever.</p>
+      </div>
+      <div class="card reveal">
+        <div class="card-icon">▣</div>
+        <h3>Lives in your workflow</h3>
+        <p>It's just a TUI in a shell — drop it in a tmux pane, a zellij tab, an SSH session, or Warp. If your setup renders a terminal, memo already works there.</p>
+      </div>
+      <div class="card reveal">
+        <div class="card-icon">🦀</div>
+        <h3>One Rust binary</h3>
+        <p>No daemon, no background sync, no runtime to install. A single fast binary for macOS, Linux, and Windows that starts before you finish the thought.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="kicker">Install</span>
+      <h2>Up and running in 30 seconds</h2>
+      <p>One command installs memo and sets up a local AI backend for you. Read the script first if you like — <a href="https://github.com/blackstardesigns/memo/blob/main/install.sh" style="color:var(--amber);text-decoration:none">it's open source</a>, like everything else here.</p>
+    </div>
+    <div class="install-box reveal">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="unix" role="tab">macOS / Linux</button>
+        <button class="tab" data-tab="win" role="tab">Windows</button>
+        <button class="tab" data-tab="source" role="tab">From source</button></div>
+      <div class="tab-panels">
+        <div class="tab-panel active" data-panel="unix">
+          <div class="codeblock"><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh<button class="copy-btn" data-copy="curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh" aria-label="Copy">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button></div>
+          <p class="note">On Apple Silicon the installer sets up MLX; on Intel Macs and Linux it uses <a href="https://ollama.com">Ollama</a>. Prefer a manual install? Grab a <a href="https://github.com/blackstardesigns/memo/releases">prebuilt binary</a>.</p>
+        </div>
+        <div class="tab-panel" data-panel="win">
+          <div class="codeblock"><span class="prompt">PS&gt;</span> [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex<button class="copy-btn" data-copy="[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex" aria-label="Copy">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button></div>
+          <p class="note">The <code style="color:var(--gold)">Tls12</code> prefix lets Windows PowerShell 5.1 (the default on Windows 10/11) reach GitHub — without it the fetch can fail with a TLS error.</p>
+        </div>
+        <div class="tab-panel" data-panel="source">
+          <div class="codeblock"><span class="prompt">$</span> git clone https://github.com/blackstardesigns/memo.git
+<span class="prompt">$</span> cd memo
+<span class="prompt">$</span> cargo run<button class="copy-btn" data-copy="git clone https://github.com/blackstardesigns/memo.git && cd memo && cargo run" aria-label="Copy">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button></div>
+          <p class="note">Requires Rust, CMake, and a C/C++ compiler — <code style="color:var(--gold)">whisper-rs</code> compiles whisper.cpp at build time. See <a href="docs.html#build-from-source">the docs</a>.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="quickstart">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="kicker">Quick start</span>
+      <h2>From rough thought to polished note</h2>
+    </div>
+    <div class="steps">
+      <div class="step reveal">
+        <div class="num">01</div>
+        <kbd>n</kbd>
+        <p class="what">New note. Start typing your rough thought.</p>
+      </div>
+      <div class="step reveal">
+        <div class="num">02</div>
+        <kbd>Ctrl+R</kbd>
+        <p class="what">Refine it with AI — grammar fixed, structure added.</p>
+      </div>
+      <div class="step reveal">
+        <div class="num">03</div>
+        <kbd>Tab</kbd>
+        <p class="what">Flip between your original and the refined version.</p>
+      </div>
+      <div class="step reveal">
+        <div class="num">04</div>
+        <kbd>Esc</kbd>
+        <p class="what">Back to the list — already autosaved. Back to your code.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap footer-inner">
+    <div>
+      <div class="logo">memo</div>
+      <p>Your notes. Your machine. MIT licensed.</p>
+    </div>
+    <div class="footer-links">
+      <a href="docs.html">Documentation</a>
+      <a href="https://github.com/blackstardesigns/memo">GitHub</a>
+      <a href="https://github.com/blackstardesigns/memo/releases">Releases</a>
+      <a href="https://github.com/blackstardesigns/memo/issues">Issues</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+// copy buttons
+document.querySelectorAll(".copy-btn").forEach(function (btn) {
+  btn.addEventListener("click", function () {
+    navigator.clipboard.writeText(btn.dataset.copy).then(function () {
+      btn.classList.add("copied");
+      var svg = btn.innerHTML;
+      btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><polyline points="20 6 9 17 4 12"/></svg>';
+      setTimeout(function () { btn.classList.remove("copied"); btn.innerHTML = svg; }, 1600);
+    });
+  });
+});
+
+// install tabs
+document.querySelectorAll(".tab").forEach(function (tab) {
+  tab.addEventListener("click", function () {
+    document.querySelectorAll(".tab").forEach(function (t) { t.classList.remove("active"); });
+    document.querySelectorAll(".tab-panel").forEach(function (p) { p.classList.remove("active"); });
+    tab.classList.add("active");
+    document.querySelector('.tab-panel[data-panel="' + tab.dataset.tab + '"]').classList.add("active");
+  });
+});
+
+// scroll reveal
+var io = new IntersectionObserver(function (entries) {
+  entries.forEach(function (e) {
+    if (e.isIntersecting) { e.target.classList.add("visible"); io.unobserve(e.target); }
+  });
+}, { threshold: 0.12 });
+document.querySelectorAll(".reveal").forEach(function (el) { io.observe(el); });
+
+// card glow follows cursor
+document.querySelectorAll(".card").forEach(function (card) {
+  card.addEventListener("mousemove", function (e) {
+    var r = card.getBoundingClientRect();
+    card.style.setProperty("--mx", (e.clientX - r.left) + "px");
+    card.style.setProperty("--my", (e.clientY - r.top) + "px");
+  });
+});
+</script>
+</body>
+</html>
