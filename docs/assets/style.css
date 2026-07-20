@@ -152,7 +152,8 @@ body {
 /* ---------- hero ---------- */
 
 .hero {
-  padding: 150px 0 64px;
+  padding-top: 150px;
+  padding-bottom: 64px;
   text-align: center;
   position: relative;
 }
@@ -594,7 +595,7 @@ footer {
   color: transparent;
 }
 .footer-inner p { color: var(--text-faint); font-size: 13.5px; }
-.footer-links { display: flex; gap: 20px; }
+.footer-links { display: flex; flex-wrap: wrap; gap: 10px 20px; }
 .footer-links a { color: var(--text-dim); font-size: 13.5px; text-decoration: none; }
 .footer-links a:hover { color: var(--gold); }
 
