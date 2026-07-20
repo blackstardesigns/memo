@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Docs — memo</title>
-<meta name="description" content="memo documentation — installation, keyboard reference, dictation, and the full configuration guide.">
+<title>Docs: memo</title>
+<meta name="description" content="memo documentation: installation, keyboard reference, dictation, and the full configuration guide.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23ffff01'/%3E%3Cstop offset='.5' stop-color='%23ffaf00'/%3E%3Cstop offset='1' stop-color='%23ff5f00'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='7' fill='%230f151d'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='19' font-weight='bold' text-anchor='middle' fill='url(%23g)'%3EM%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -54,7 +54,7 @@
 
   <main class="docs-content">
     <h1>Documentation</h1>
-    <p class="lead">Everything you need to install, use, and configure memo — private, keyboard-first notes that run in any terminal, multiplexer, or SSH session, with AI that never leaves your machine.</p>
+    <p class="lead">Everything you need to install, use, and configure memo: private, keyboard-first notes that run in any terminal, multiplexer, or SSH session, with AI that never leaves your machine.</p>
 
     <section id="installation">
       <h2>Installation<a class="hash" href="#installation">#</a></h2>
@@ -62,7 +62,7 @@
       <div class="codeblock"><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh<button class="copy-btn" data-copy="curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
       <h3>Windows (PowerShell)</h3>
       <div class="codeblock"><span class="prompt">PS&gt;</span> [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex<button class="copy-btn" data-copy="[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
-      <p>The <code>Tls12</code> prefix lets Windows PowerShell 5.1 (the default on Windows 10/11) reach GitHub — without it the fetch can fail with a TLS error.</p>
+      <p>The <code>Tls12</code> prefix lets Windows PowerShell 5.1 (the default on Windows 10/11) reach GitHub; without it the fetch can fail with a TLS error.</p>
       <p>Prefer a manual install? Grab a <a href="https://github.com/blackstardesigns/memo/releases">prebuilt binary</a>. For the latest pre-release, append <code>-s -- --pre</code> to the curl command, or set <code>$env:MEMO_INSTALL_PRE = '1'</code> before running the PowerShell one.</p>
     </section>
 
@@ -79,7 +79,7 @@
           </tbody>
         </table>
       </div>
-      <p>For Linux dictation support (optional — memo installs and runs fine without it; only voice capture is unavailable), install ALSA:</p>
+      <p>For Linux dictation support (optional, memo installs and runs fine without it; only voice capture is unavailable), install ALSA:</p>
       <div class="codeblock"><span class="prompt">$</span> sudo apt-get install libasound2t64  <span class="comment"># Ubuntu 24.04+</span>
 <span class="prompt">$</span> sudo apt-get install libasound2     <span class="comment"># older Debian / Ubuntu</span>
 <span class="prompt">$</span> sudo dnf install alsa-lib           <span class="comment"># Fedora / RHEL</span>
@@ -95,7 +95,7 @@
 
     <section id="keyboard">
       <h2>Keyboard reference<a class="hash" href="#keyboard">#</a></h2>
-      <p><kbd>Ctrl+C</kbd> / <kbd>Ctrl+Q</kbd> quit immediately from anywhere — any screen, any modal — with no confirmation prompt (notes are already saved). <kbd>q</kbd> / <kbd>Esc</kbd> on the list view ask first.</p>
+      <p><kbd>Ctrl+C</kbd> / <kbd>Ctrl+Q</kbd> quit immediately from anywhere, any screen, any modal, with no confirmation prompt (notes are already saved). <kbd>q</kbd> / <kbd>Esc</kbd> on the list view ask first.</p>
       <h3>List view</h3>
       <div class="table-wrap">
         <table>
@@ -140,8 +140,8 @@
       <h2>Dictation<a class="hash" href="#dictation">#</a></h2>
       <p>Press <kbd>F5</kbd> in the editor:</p>
       <ul>
-        <li>Hold <kbd>F5</kbd> for push-to-talk — records while held, inserts on release</li>
-        <li>Double-press <kbd>F5</kbd> for continuous listening — each phrase is appended as you speak</li>
+        <li>Hold <kbd>F5</kbd> for push-to-talk: records while held, inserts on release</li>
+        <li>Double-press <kbd>F5</kbd> for continuous listening: each phrase is appended as you speak</li>
         <li>Double-press again, or leave the editor, to stop</li>
       </ul>
       <p>Dictation runs locally using whisper.cpp. The first use downloads the speech model to <code>~/.local/share/memo/models/</code>.</p>
@@ -150,7 +150,7 @@
 
     <section id="local-ai">
       <h2>Local AI setup<a class="hash" href="#local-ai">#</a></h2>
-      <p>memo talks to a local OpenAI-compatible server — the installer sets one up for you. Both backends speak the same API, so refinement works the same either way.</p>
+      <p>memo talks to a local OpenAI-compatible server: the installer sets one up for you. Both backends speak the same API, so refinement works the same either way.</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Backend</th><th>Best for</th><th>Default port</th></tr></thead>
@@ -186,7 +186,7 @@
 
       <div class="opt">
         <div class="opt-head"><span class="opt-name">provider</span><span class="opt-default">default: <code>"mlx"</code></span></div>
-        <p>Which local backend to auto-start: <code>"mlx"</code> (Apple MLX) or <code>"ollama"</code>. Both speak the same OpenAI-compatible API — this only selects the server memo launches (see <code>auto_start_server</code>).</p>
+        <p>Which local backend to auto-start: <code>"mlx"</code> (Apple MLX) or <code>"ollama"</code>. Both speak the same OpenAI-compatible API; this only selects the server memo launches (see <code>auto_start_server</code>).</p>
       </div>
       <div class="opt">
         <div class="opt-head"><span class="opt-name">base_url</span><span class="opt-default">default: <code>"http://localhost:8080/v1"</code></span></div>
@@ -222,11 +222,11 @@
       </div>
       <div class="opt">
         <div class="opt-head"><span class="opt-name">auto_start_server</span><span class="opt-default">default: <code>true</code></span></div>
-        <p>When true, memo starts the server selected by <code>provider</code> for you on launch and shuts it down when you quit. If a server is already listening on that port, memo leaves it alone — so for Ollama you can keep this on even when the Ollama app is already running.</p>
+        <p>When true, memo starts the server selected by <code>provider</code> for you on launch and shuts it down when you quit. If a server is already listening on that port, memo leaves it alone, so for Ollama you can keep this on even when the Ollama app is already running.</p>
       </div>
       <div class="opt">
         <div class="opt-head"><span class="opt-name">server_on_demand</span><span class="opt-default">default: <code>false</code></span></div>
-        <p>When false, the server starts at launch and stays resident until you quit, so the model is always ready. Set to true to instead start it lazily on your first refine (<kbd>Ctrl+R</kbd>) and shut it back down once it has been idle — keeping the model out of memory until you actually use refinement. Only applies when <code>auto_start_server = true</code>.</p>
+        <p>When false, the server starts at launch and stays resident until you quit, so the model is always ready. Set to true to instead start it lazily on your first refine (<kbd>Ctrl+R</kbd>) and shut it back down once it has been idle, keeping the model out of memory until you actually use refinement. Only applies when <code>auto_start_server = true</code>.</p>
       </div>
       <div class="opt">
         <div class="opt-head"><span class="opt-name">server_idle_timeout_secs</span><span class="opt-default">default: <code>120</code></span></div>
@@ -248,7 +248,7 @@
 
     <section id="dictation-options">
       <h2>Dictation options<a class="hash" href="#dictation-options">#</a></h2>
-      <div class="callout"><span class="icon">◆</span><p><code>dictation_key</code> must stay a <strong>top-level</strong> key — keep it <em>above</em> the <code>[theme]</code> line in your config, or TOML treats it as part of <code>[theme]</code> and silently ignores it.</p></div>
+      <div class="callout"><span class="icon">◆</span><p><code>dictation_key</code> must stay a <strong>top-level</strong> key: keep it <em>above</em> the <code>[theme]</code> line in your config, or TOML treats it as part of <code>[theme]</code> and silently ignores it.</p></div>
       <div class="opt">
         <div class="opt-head"><span class="opt-name">dictation_key</span><span class="opt-default">default: <code>"F5"</code></span></div>
         <p>The key that drives dictation in the editor: hold for push-to-talk, double-press to toggle continuous live listening. A function key like <code>"F5"</code> / <code>"f6"</code>, or a combo like <code>"ctrl+k"</code> / <code>"ctrl+space"</code>.</p>
@@ -275,7 +275,7 @@
       <h2>Refine prompt<a class="hash" href="#refine-prompt">#</a></h2>
       <div class="opt">
         <div class="opt-head"><span class="opt-name">refine_prompt</span><span class="opt-default">multi-line string</span></div>
-        <p>The single prompt used when you press <kbd>Ctrl+R</kbd>. The default instructs the model to fix grammar and phrasing, preserve meaning and voice exactly, organize for readability with Markdown structure, and output only the finished note. Customize it to change how refinement behaves — make it translate, summarize, or match your house style.</p>
+        <p>The single prompt used when you press <kbd>Ctrl+R</kbd>. The default instructs the model to fix grammar and phrasing, preserve meaning and voice exactly, organize for readability with Markdown structure, and output only the finished note. Customize it to change how refinement behaves: make it translate, summarize, or match your house style.</p>
       </div>
       <div class="codeblock"><span class="key">refine_prompt</span> = <span class="str">"""
 You are an editor that polishes rough notes. Improve the writing
@@ -327,7 +327,7 @@ without changing what it says.
           </tbody>
         </table>
       </div>
-      <p>Notes are plain Markdown with YAML frontmatter — portable without the app. Saves are atomic (write to a temp file, then rename), so a crash mid-write can't corrupt a note. Refined versions are stored as sidecar files next to the original.</p>
+      <p>Notes are plain Markdown with YAML frontmatter: portable without the app. Saves are atomic (write to a temp file, then rename), so a crash mid-write can't corrupt a note. Refined versions are stored as sidecar files next to the original.</p>
     </section>
 
     <section id="cli">
@@ -350,7 +350,7 @@ without changing what it says.
         <li>CMake</li>
         <li>C/C++ compiler</li>
       </ul>
-      <p>Issues and pull requests are welcome — for larger changes, please <a href="https://github.com/blackstardesigns/memo/issues">open an issue</a> first so the approach can be discussed.</p>
+      <p>Issues and pull requests are welcome; for larger changes, please <a href="https://github.com/blackstardesigns/memo/issues">open an issue</a> first so the approach can be discussed.</p>
     </section>
 
   </main>

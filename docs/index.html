@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>memo — private, keyboard-first notes for your terminal</title>
-<meta name="description" content="memo is a terminal note-taking app for developers. AI refinement and dictation run 100% on your machine — no cloud, no account, no telemetry. Works in tmux, SSH, and any terminal you already use.">
+<title>memo: private, keyboard-first notes for your terminal</title>
+<meta name="description" content="memo is a terminal note-taking app for developers. AI refinement and dictation run 100% on your machine: no cloud, no account, no telemetry. Works in tmux, SSH, and any terminal you already use.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23ffff01'/%3E%3Cstop offset='.5' stop-color='%23ffaf00'/%3E%3Cstop offset='1' stop-color='%23ff5f00'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='7' fill='%230f151d'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='19' font-weight='bold' text-anchor='middle' fill='url(%23g)'%3EM%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -53,8 +53,8 @@
     <use href="#mk-word" transform="translate(0.42 0.6)" fill="none" stroke="#ffaf00" stroke-width="0.06" opacity="0.75"/>
     <use href="#mk-word" fill="url(#mk-grad)"/>
   </svg>
-  <h1>Notes for developers who live in the terminal — <span class="grad">refined by local AI</span>.</h1>
-  <p class="hero-sub">Private by design: no cloud, no account, no telemetry. Your notes are plain Markdown files that never leave your machine — and the AI runs there too.</p>
+  <h1>Notes for developers who live in the terminal, <span class="grad">refined by local AI</span>.</h1>
+  <p class="hero-sub">Private by design: no cloud, no account, no telemetry. Your notes are plain Markdown files that never leave your machine, and the AI runs there too.</p>
 
   <div class="hero-badges">
     <span class="badge"><b>100%</b> private</span>
@@ -79,7 +79,7 @@
   <div class="terminal reveal">
     <div class="terminal-bar">
       <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
-      <span class="title">tmux · 2:memo — ~/.local/share/memo/notes</span>
+      <span class="title">tmux · 2:memo - ~/.local/share/memo/notes</span>
     </div>
     <div class="terminal-body"><span class="t-gold">MEMO</span> <span class="t-dim">· 12 notes · 3 folders</span>
 
@@ -106,20 +106,20 @@
     <div class="section-head reveal">
       <span class="kicker">Why memo</span>
       <h2>Capture a thought without leaving your flow</h2>
-      <p>Mid-debug idea, standup notes, a TODO from a code review — jot it in the next pane over. Everything runs on your machine: the editor, the AI, the speech model.</p>
+      <p>Mid-debug idea, standup notes, a TODO from a code review: jot it in the next pane over. Everything runs on your machine: the editor, the AI, the speech model.</p>
     </div>
     <div class="features">
       <div class="card card-wide reveal">
         <div class="card-icon">🔒</div>
         <div>
           <h3>Private by architecture, not by policy</h3>
-          <p>There is no server to trust, no account to create, no telemetry to opt out of. Refinement and dictation run on your hardware, and your notes are files in your home directory. Nothing ever leaves your machine — because there's nowhere for it to go.</p>
+          <p>There is no server to trust, no account to create, no telemetry to opt out of. Refinement and dictation run on your hardware, and your notes are files in your home directory. Nothing ever leaves your machine, because there's nowhere for it to go.</p>
         </div>
       </div>
       <div class="card reveal">
         <div class="card-icon">n_</div>
         <h3>Keyboard-first TUI</h3>
-        <p>Press <code>n</code>, type, done. Vim-adjacent muscle memory, folders, search, and export — no mouse required, no Electron in sight.</p>
+        <p>Press <code>n</code>, type, done. Vim-adjacent muscle memory, folders, search, and export; no mouse required, no Electron in sight.</p>
       </div>
       <div class="card reveal">
         <div class="card-icon">✦</div>
@@ -129,17 +129,17 @@
       <div class="card reveal">
         <div class="card-icon">🎙</div>
         <h3>Offline dictation</h3>
-        <p>Hold <code>F5</code> for push-to-talk, double-press for continuous listening. Speech-to-text runs locally via whisper.cpp — nothing leaves your device.</p>
+        <p>Hold <code>F5</code> for push-to-talk, double-press for continuous listening. Speech-to-text runs locally via whisper.cpp: nothing leaves your device.</p>
       </div>
       <div class="card reveal">
         <div class="card-icon">.md</div>
         <h3>Plain Markdown, no lock-in</h3>
-        <p>YAML frontmatter, atomic saves, fully portable. <code>grep</code> them, pipe them, commit them to a repo — your notes are readable in any editor, forever.</p>
+        <p>YAML frontmatter, atomic saves, fully portable. <code>grep</code> them, pipe them, commit them to a repo: your notes are readable in any editor, forever.</p>
       </div>
       <div class="card reveal">
         <div class="card-icon">▣</div>
         <h3>Lives in your workflow</h3>
-        <p>It's just a TUI in a shell — drop it in a tmux pane, a zellij tab, an SSH session, or Warp. If your setup renders a terminal, memo already works there.</p>
+        <p>It's just a TUI in a shell: drop it in a tmux pane, a zellij tab, an SSH session, or Warp. If your setup renders a terminal, memo already works there.</p>
       </div>
       <div class="card reveal">
         <div class="card-icon">🦀</div>
@@ -155,7 +155,7 @@
     <div class="section-head reveal">
       <span class="kicker">Install</span>
       <h2>Up and running in 30 seconds</h2>
-      <p>One command installs memo and sets up a local AI backend for you. Read the script first if you like — <a href="https://github.com/blackstardesigns/memo/blob/main/install.sh" style="color:var(--amber);text-decoration:none">it's open source</a>, like everything else here.</p>
+      <p>One command installs memo and sets up a local AI backend for you. Read the script first if you like; <a href="https://github.com/blackstardesigns/memo/blob/main/install.sh" style="color:var(--amber);text-decoration:none">it's open source</a>, like everything else here.</p>
     </div>
     <div class="install-box reveal">
       <div class="tabs" role="tablist">
@@ -173,7 +173,7 @@
           <div class="codeblock"><span class="prompt">PS&gt;</span> [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex<button class="copy-btn" data-copy="[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex" aria-label="Copy">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             </button></div>
-          <p class="note">The <code style="color:var(--gold)">Tls12</code> prefix lets Windows PowerShell 5.1 (the default on Windows 10/11) reach GitHub — without it the fetch can fail with a TLS error.</p>
+          <p class="note">The <code style="color:var(--gold)">Tls12</code> prefix lets Windows PowerShell 5.1 (the default on Windows 10/11) reach GitHub; without it the fetch can fail with a TLS error.</p>
         </div>
         <div class="tab-panel" data-panel="source">
           <div class="codeblock"><span class="prompt">$</span> git clone https://github.com/blackstardesigns/memo.git
@@ -181,7 +181,7 @@
 <span class="prompt">$</span> cargo run<button class="copy-btn" data-copy="git clone https://github.com/blackstardesigns/memo.git && cd memo && cargo run" aria-label="Copy">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             </button></div>
-          <p class="note">Requires Rust, CMake, and a C/C++ compiler — <code style="color:var(--gold)">whisper-rs</code> compiles whisper.cpp at build time. See <a href="docs.html#build-from-source">the docs</a>.</p>
+          <p class="note">Requires Rust, CMake, and a C/C++ compiler: <code style="color:var(--gold)">whisper-rs</code> compiles whisper.cpp at build time. See <a href="docs.html#build-from-source">the docs</a>.</p>
         </div>
       </div>
     </div>
@@ -203,7 +203,7 @@
       <div class="step reveal">
         <div class="num">02</div>
         <kbd>Ctrl+R</kbd>
-        <p class="what">Refine it with AI — grammar fixed, structure added.</p>
+        <p class="what">Refine it with AI: grammar fixed, structure added.</p>
       </div>
       <div class="step reveal">
         <div class="num">03</div>
@@ -213,7 +213,7 @@
       <div class="step reveal">
         <div class="num">04</div>
         <kbd>Esc</kbd>
-        <p class="what">Back to the list — already autosaved. Back to your code.</p>
+        <p class="what">Back to the list, already autosaved. Back to your code.</p>
       </div>
     </div>
   </div>
