@@ -3,10 +3,10 @@
 # Installer for memo.
 #
 #   One-liner (downloads a prebuilt binary — no Rust or compiler needed):
-#     curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh
+#     curl -fsSL https://blackstardesigns.github.io/memo/install.sh | sh
 #
 #   To install the latest pre-release (rc / alpha / beta):
-#     curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh -s -- --pre
+#     curl -fsSL https://blackstardesigns.github.io/memo/install.sh | sh -s -- --pre
 #
 #   From a local clone (builds from source if no prebuilt is available):
 #     ./install.sh

@@ -66,8 +66,8 @@
 
   <div class="install-pill">
     <span class="prompt">$</span>
-    <code id="hero-cmd">curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh</code>
-    <button class="copy-btn" style="position:static" data-copy="curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh" aria-label="Copy install command">
+    <code id="hero-cmd">curl -fsSL https://blackstardesigns.github.io/memo/install.sh | sh</code>
+    <button class="copy-btn" style="position:static" data-copy="curl -fsSL https://blackstardesigns.github.io/memo/install.sh | sh" aria-label="Copy install command">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
     </button></div>
 
@@ -164,13 +164,13 @@
         <button class="tab" data-tab="source" role="tab">From source</button></div>
       <div class="tab-panels">
         <div class="tab-panel active" data-panel="unix">
-          <div class="codeblock"><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh<button class="copy-btn" data-copy="curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh" aria-label="Copy">
+          <div class="codeblock"><span class="prompt">$</span> curl -fsSL https://blackstardesigns.github.io/memo/install.sh | sh<button class="copy-btn" data-copy="curl -fsSL https://blackstardesigns.github.io/memo/install.sh | sh" aria-label="Copy">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             </button></div>
           <p class="note">On Apple Silicon the installer sets up MLX; on Intel Macs and Linux it uses <a href="https://ollama.com">Ollama</a>. Prefer a manual install? Grab a <a href="https://github.com/blackstardesigns/memo/releases">prebuilt binary</a>.</p>
         </div>
         <div class="tab-panel" data-panel="win">
-          <div class="codeblock"><span class="prompt">PS&gt;</span> [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex<button class="copy-btn" data-copy="[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex" aria-label="Copy">
+          <div class="codeblock"><span class="prompt">PS&gt;</span> [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://blackstardesigns.github.io/memo/install.ps1 | iex<button class="copy-btn" data-copy="[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://blackstardesigns.github.io/memo/install.ps1 | iex" aria-label="Copy">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             </button></div>
           <p class="note">The <code style="color:var(--gold)">Tls12</code> prefix lets Windows PowerShell 5.1 (the default on Windows 10/11) reach GitHub; without it the fetch can fail with a TLS error.</p>

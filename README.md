@@ -33,13 +33,13 @@ No cloud. No account. No subscription. Your notes stay on your machine.
 macOS / Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/blackstardesigns/memo/main/install.sh | sh
+curl -fsSL https://blackstardesigns.github.io/memo/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex
+irm https://blackstardesigns.github.io/memo/install.ps1 | iex
 ```
 
 or grab a [prebuilt binary](https://github.com/blackstardesigns/memo/releases). For the latest pre-release: append `-s -- --pre` to the curl command, or set `$env:MEMO_INSTALL_PRE = '1'` before the PowerShell one.

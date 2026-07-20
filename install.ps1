@@ -1,10 +1,10 @@
 # Installer for memo — Windows
 #
 # One-line install (run in PowerShell):
-#   irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex
+#   irm https://blackstardesigns.github.io/memo/install.ps1 | iex
 #
 # To install the latest pre-release (rc / alpha / beta):
-#   $env:MEMO_INSTALL_PRE = '1'; irm https://raw.githubusercontent.com/blackstardesigns/memo/main/install.ps1 | iex
+#   $env:MEMO_INSTALL_PRE = '1'; irm https://blackstardesigns.github.io/memo/install.ps1 | iex
 #
 # What it does (mirrors the macOS/Linux install.sh experience):
 #   1. Downloads the latest prebuilt memo.exe from GitHub Releases (verified).
