@@ -39,8 +39,10 @@ curl -fsSL https://blackstardesigns.github.io/memo/install.sh | sh
 Windows (PowerShell):
 
 ```powershell
-irm https://blackstardesigns.github.io/memo/install.ps1 | iex
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://blackstardesigns.github.io/memo/install.ps1 | iex
 ```
+
+The `Tls12` prefix lets Windows PowerShell 5.1 (the default on Windows 10/11) reach GitHub — without it the fetch can fail with a TLS error.
 
 or grab a [prebuilt binary](https://github.com/blackstardesigns/memo/releases). For the latest pre-release: append `-s -- --pre` to the curl command, or set `$env:MEMO_INSTALL_PRE = '1'` before the PowerShell one.
 
