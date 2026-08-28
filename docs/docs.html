@@ -44,6 +44,7 @@
     <a href="#configuration">Config file</a>
     <a href="#llm-options">Model &amp; server</a>
     <a href="#dictation-options">Dictation options</a>
+    <a href="#palette-options">Command palette options</a>
     <a href="#refine-prompt">Refine prompt</a>
     <a href="#theme">Theme &amp; colors</a>
     <div class="group">Reference</div>
@@ -122,6 +123,9 @@
             <tr><td><kbd>Ctrl+R</kbd></td><td>Refine note with AI</td></tr>
             <tr><td><kbd>Ctrl+P</kbd></td><td>Refine with a custom one-off prompt</td></tr>
             <tr><td><kbd>Ctrl+M</kbd></td><td>Insert math symbol (∑ picker)</td></tr>
+            <tr><td><kbd>/</kbd></td><td>Commands (to-do, comment, link, change title, refine, ...) — at start of a line</td></tr>
+            <tr><td><kbd>Ctrl+O</kbd></td><td>Commands — from anywhere in the line</td></tr>
+            <tr><td><kbd>Ctrl+L</kbd></td><td>Toggle to-do <code>[ ]</code> / <code>[x]</code></td></tr>
             <tr><td><kbd>Tab</kbd></td><td>Switch original/refined view</td></tr>
             <tr><td><kbd>Ctrl+T</kbd></td><td>Rename note</td></tr>
             <tr><td><kbd>Ctrl+S</kbd></td><td>Save</td></tr>
@@ -267,6 +271,19 @@
       <div class="opt">
         <div class="opt-head"><span class="opt-name">dictation_silence_ms</span><span class="opt-default">default: <code>700</code></span></div>
         <p>Live listening: how much trailing silence (milliseconds) ends a phrase and triggers its transcription.</p>
+      </div>
+    </section>
+
+    <section id="palette-options">
+      <h2>Command palette options<a class="hash" href="#palette-options">#</a></h2>
+      <div class="callout"><span class="icon">◆</span><p>Like <code>dictation_key</code>, both keys below must stay <strong>top-level</strong>: keep them <em>above</em> the <code>[theme]</code> line in your config, or TOML treats them as part of <code>[theme]</code> and silently ignores them.</p></div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">palette_key</span><span class="opt-default">default: <code>"ctrl+o"</code></span></div>
+        <p>Opens the command palette in the editor from anywhere in the line. Typing <code>/</code> at the start of a line opens the same palette. Same syntax as <code>dictation_key</code>: a function key like <code>"F6"</code>, or a combo like <code>"ctrl+space"</code>.</p>
+      </div>
+      <div class="opt">
+        <div class="opt-head"><span class="opt-name">checkbox_key</span><span class="opt-default">default: <code>"ctrl+l"</code></span></div>
+        <p>Toggles <code>[ ]</code> / <code>[x]</code> on the current to-do line.</p>
       </div>
     </section>
 

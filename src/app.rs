@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::style::Style;
-use tui_textarea::TextArea;
+use tui_textarea::{CursorMove, TextArea};
 
 use crate::config::{self, Config, Provider};
 use crate::dictation::{self, DictationCmd, DictationMsg, DictationStatus};
@@ -113,6 +113,25 @@ pub enum Modal {
     /// Searchable Unicode math / equation symbol picker. `query` filters by symbol
     /// name; `sel` is the highlighted row in the filtered list.
     SymbolPicker { query: String, sel: usize },
+    /// Searchable command palette (insertable blocks plus action commands
+    /// like "Change title" / "Refine note"). `origin` controls what Esc
+    /// leaves behind in the buffer: opened by typing `/`, Esc restores the `/`
+    /// plus whatever was typed after it; opened by the configured key, Esc
+    /// leaves the buffer untouched.
+    CommandPalette {
+        query: String,
+        sel: usize,
+        origin: PaletteOrigin,
+    },
+}
+
+/// How a [`Modal::CommandPalette`] was opened.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PaletteOrigin {
+    /// Opened by typing `/` at the start of a line.
+    Slash,
+    /// Opened by the configured palette key from anywhere in the line.
+    Key,
 }
 
 /// All available math / equation symbols, each as `(character, searchable names)`.
@@ -264,6 +283,140 @@ pub fn filter_symbols(query: &str) -> Vec<(char, &'static str)> {
         .collect()
 }
 
+/// What selecting a [`Block`] in the command palette does.
+pub enum BlockAction {
+    /// Insert `template` at the cursor (the original "insert block" behavior).
+    Insert,
+    /// Open the title-edit modal — same as `Ctrl+T`.
+    EditTitle,
+    /// Start refining the note — same as `Ctrl+R`.
+    Refine,
+}
+
+/// One entry offered by the `/` command palette: either an insertable
+/// Markdown block, or an action that mirrors an existing keybinding.
+pub struct Block {
+    /// Shown as the row's primary label.
+    pub label: &'static str,
+    /// Space-separated search keywords, matched alongside `label`.
+    pub keywords: &'static str,
+    /// Markdown inserted verbatim at the cursor. Empty when `action` isn't `Insert`.
+    pub template: &'static str,
+    /// Chars to move the cursor back after inserting `template`, so it lands
+    /// inside the block instead of at its end.
+    pub back: usize,
+    /// What happens when this entry is selected.
+    pub action: BlockAction,
+}
+
+/// All entries offered by the command palette, in display order.
+pub const BLOCKS: &[Block] = &[
+    Block {
+        label: "Change title",
+        keywords: "title rename edit",
+        template: "",
+        back: 0,
+        action: BlockAction::EditTitle,
+    },
+    Block {
+        label: "Refine note",
+        keywords: "refine ai polish clean",
+        template: "",
+        back: 0,
+        action: BlockAction::Refine,
+    },
+    Block {
+        label: "To-do list",
+        keywords: "todo task checkbox check list",
+        template: "- [ ] ",
+        back: 0,
+        action: BlockAction::Insert,
+    },
+    Block {
+        label: "Comment",
+        keywords: "comment hidden note private",
+        template: "<!--  -->",
+        back: 4,
+        action: BlockAction::Insert,
+    },
+    Block {
+        label: "Callout",
+        keywords: "callout note important quote",
+        template: "> **Note:** ",
+        back: 0,
+        action: BlockAction::Insert,
+    },
+    Block {
+        label: "Link",
+        keywords: "link url href",
+        template: "[]()",
+        back: 3,
+        action: BlockAction::Insert,
+    },
+    Block {
+        label: "Heading",
+        keywords: "heading header title h2",
+        template: "## ",
+        back: 0,
+        action: BlockAction::Insert,
+    },
+    Block {
+        label: "Divider",
+        keywords: "divider rule separator hr",
+        template: "---\n\n",
+        back: 0,
+        action: BlockAction::Insert,
+    },
+    Block {
+        label: "Code block",
+        keywords: "code block fence snippet",
+        template: "```\n\n```\n",
+        back: 5,
+        action: BlockAction::Insert,
+    },
+    Block {
+        label: "Table",
+        keywords: "table grid columns",
+        template: "| Column 1 | Column 2 |\n| --- | --- |\n| | |\n",
+        back: 0,
+        action: BlockAction::Insert,
+    },
+];
+
+/// Return the subset of [`BLOCKS`] whose label or keywords contain `query`
+/// (case-insensitive), or all blocks when `query` is empty.
+pub fn filter_blocks(query: &str) -> Vec<&'static Block> {
+    let q = query.trim().to_ascii_lowercase();
+    BLOCKS
+        .iter()
+        .filter(|b| {
+            q.is_empty()
+                || b.label.to_ascii_lowercase().contains(&q)
+                || b.keywords.to_ascii_lowercase().contains(&q)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod block_tests {
+    use super::*;
+
+    #[test]
+    fn block_keywords_are_already_lowercase() {
+        // `filter_blocks` lowercases the query and (as of this fix) the
+        // keywords before comparing; keeping the source lowercase makes that
+        // visible instead of relying on every entry happening to already be.
+        for b in BLOCKS {
+            assert_eq!(
+                b.keywords,
+                b.keywords.to_ascii_lowercase(),
+                "keywords {:?} must be lowercase",
+                b.keywords
+            );
+        }
+    }
+}
+
 pub struct App {
     pub cfg: Config,
     pub theme: ResolvedTheme,
@@ -322,6 +475,10 @@ pub struct App {
 
     /// Speech-to-text dictation. The worker thread is spawned lazily on first use.
     gesture: GestureState,
+    /// Parsed once from `cfg.palette_key` / `cfg.checkbox_key` — `None` means
+    /// unbound (a typo in the config), rather than silently falling back to F5.
+    palette_binding: Option<(KeyCode, KeyModifiers)>,
+    checkbox_binding: Option<(KeyCode, KeyModifiers)>,
     dictation_tx: Option<Sender<DictationCmd>>,
     dictation_rx: Option<Receiver<DictationMsg>>,
     dictation_handle: Option<JoinHandle<()>>,
@@ -359,6 +516,8 @@ impl App {
         // Release events are unknown until the terminal is set up; default to the
         // fallback (no release) and let main flip it via `set_release_supported`.
         let gesture = GestureState::new(config::parse_key_binding(&cfg.dictation_key), false);
+        let palette_binding = config::parse_key_binding_opt(&cfg.palette_key);
+        let checkbox_binding = config::parse_key_binding_opt(&cfg.checkbox_key);
         let mut app = App {
             cfg,
             theme,
@@ -391,6 +550,8 @@ impl App {
             server_idle_deadline: None,
             server_start_error: None,
             gesture,
+            palette_binding,
+            checkbox_binding,
             dictation_tx: None,
             dictation_rx: None,
             dictation_handle: None,
@@ -873,6 +1034,12 @@ impl App {
         self.editing = Some(note);
         self.editing_is_new = false;
         self.load_view();
+        // Land at the end of the note rather than the start — picking up
+        // where you left off is far more often what you want than rereading
+        // from the top. Only `open_note` does this; toggling views or
+        // finishing a refine should leave the cursor where it was.
+        self.textarea.move_cursor(CursorMove::Bottom);
+        self.textarea.move_cursor(CursorMove::End);
         self.screen = Screen::Editor;
         self.reset_refine_state();
         self.warmup_dictation();
@@ -913,6 +1080,31 @@ impl App {
         if let Err(e) = result {
             self.modal = Modal::Error(format!("Couldn't save the note:\n\n{e:#}"));
         }
+    }
+
+    /// Restore what the user typed when the command palette closes without
+    /// inserting a block — for `PaletteOrigin::Slash` that's the leading `/`
+    /// plus the query, for `PaletteOrigin::Key` there was nothing to restore.
+    fn restore_palette_query(&mut self, query: &str, origin: PaletteOrigin) {
+        if origin == PaletteOrigin::Slash {
+            let restored = format!("/{query}");
+            if self.textarea.insert_str(&restored) {
+                self.dirty = true;
+                self.last_edit = Some(Instant::now());
+            }
+        }
+    }
+
+    /// Open the title-edit modal, prefilled with the note's current title.
+    /// Shared by the `Ctrl+T` binding and the "Change title" command palette entry.
+    fn open_title_edit(&mut self) {
+        let title = self
+            .editing
+            .as_ref()
+            .map(|n| n.meta.title.clone())
+            .unwrap_or_default();
+        let cursor = title.chars().count();
+        self.modal = Modal::TitleEdit { buf: title, cursor };
     }
 
     fn toggle_view(&mut self) {
@@ -1458,6 +1650,11 @@ Run `memo config --path` to locate the file, or `memo --setup` to reconfigure."
                 *sel = 0;
                 return;
             }
+            Modal::CommandPalette { query, sel, .. } => {
+                query.push_str(one_line().trim());
+                *sel = 0;
+                return;
+            }
             Modal::TitleEdit { buf, cursor } => {
                 let clean = one_line();
                 let byte_idx = char_to_byte(buf, *cursor);
@@ -1799,13 +1996,7 @@ Run `memo config --path` to locate the file, or `memo --setup` to reconfigure."
             return;
         }
         if is_ctrl(&key, 't') {
-            let title = self
-                .editing
-                .as_ref()
-                .map(|n| n.meta.title.clone())
-                .unwrap_or_default();
-            let cursor = title.chars().count();
-            self.modal = Modal::TitleEdit { buf: title, cursor };
+            self.open_title_edit();
             return;
         }
         if is_ctrl(&key, 'e') {
@@ -1827,12 +2018,128 @@ Run `memo config --path` to locate the file, or `memo --setup` to reconfigure."
             self.toggle_view();
             return;
         }
+        if self
+            .palette_binding
+            .is_some_and(|b| config::key_matches(key.code, key.modifiers, &b))
+        {
+            self.modal = Modal::CommandPalette {
+                query: String::new(),
+                sel: 0,
+                origin: PaletteOrigin::Key,
+            };
+            return;
+        }
+        if self
+            .checkbox_binding
+            .is_some_and(|b| config::key_matches(key.code, key.modifiers, &b))
+        {
+            if !self.toggle_checkbox() {
+                self.set_status("Not a to-do line");
+            }
+            return;
+        }
+        // Typing "/" at the start of a line (only whitespace before the cursor)
+        // opens the command palette. Anywhere else "/" stays a literal
+        // character, so URLs, dates, and paths never trigger it.
+        if key.code == KeyCode::Char('/')
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && self.cursor_at_line_indent()
+        {
+            self.modal = Modal::CommandPalette {
+                query: String::new(),
+                sel: 0,
+                origin: PaletteOrigin::Slash,
+            };
+            return;
+        }
+
+        // Down arrow on the last line normally does nothing (there's no line
+        // below yet). Instead, open a new line and move onto it — the same
+        // result as End then Enter, without needing either step first.
+        if key.code == KeyCode::Down
+            && key.modifiers == KeyModifiers::NONE
+            && key.kind == KeyEventKind::Press
+        {
+            let (row, _col) = self.textarea.cursor();
+            let at_last_line = row + 1 == self.textarea.lines().len();
+            let last_line_nonempty = at_last_line && !self.textarea.lines()[row].is_empty();
+            if last_line_nonempty {
+                self.textarea.move_cursor(CursorMove::End);
+                self.textarea.insert_newline();
+                self.dirty = true;
+                self.last_edit = Some(Instant::now());
+                return;
+            }
+        }
 
         // Both the original and refined views are editable. Track edits for autosave.
         if self.textarea.input(key) {
             self.dirty = true;
             self.last_edit = Some(Instant::now());
         }
+    }
+
+    /// True when every character before the cursor on the current line is
+    /// whitespace (including an empty line). Used to decide whether a typed
+    /// `/` should open the command palette.
+    fn cursor_at_line_indent(&self) -> bool {
+        let (row, col) = self.textarea.cursor();
+        self.textarea
+            .lines()
+            .get(row)
+            .map(|line| line.chars().take(col).all(char::is_whitespace))
+            .unwrap_or(false)
+    }
+
+    /// Flip `[ ]` <-> `[x]` (case-insensitive) on the cursor's line. Returns
+    /// `false` if the line isn't a recognizable to-do item.
+    fn toggle_checkbox(&mut self) -> bool {
+        let (row, col) = self.textarea.cursor();
+        let Some(line) = self.textarea.lines().get(row) else {
+            return false;
+        };
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i >= chars.len() || !matches!(chars[i], '-' | '*' | '+') {
+            return false;
+        }
+        i += 1;
+        if i >= chars.len() || chars[i] != ' ' {
+            return false;
+        }
+        // Skip any further whitespace after the bullet (e.g. "-  [ ]" with two
+        // spaces is valid Markdown), mirroring the leading-indent skip above.
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i + 2 >= chars.len() || chars[i] != '[' || chars[i + 2] != ']' {
+            return false;
+        }
+        let mark = chars[i + 1];
+        let new_mark = match mark {
+            ' ' => 'x',
+            'x' | 'X' => ' ',
+            _ => return false,
+        };
+        let bracket_col = i + 1;
+
+        self.textarea
+            .move_cursor(CursorMove::Jump(row as u16, bracket_col as u16));
+        // Two separate undo-history entries, so one Ctrl+Z only half-undoes a
+        // toggle. Acceptable: tui-textarea has no combined replace op.
+        self.textarea.delete_next_char();
+        self.textarea.insert_char(new_mark);
+        self.textarea
+            .move_cursor(CursorMove::Jump(row as u16, col as u16));
+
+        self.dirty = true;
+        self.last_edit = Some(Instant::now());
+        true
     }
 
     fn on_key_modal(&mut self, key: KeyEvent) {
@@ -2025,6 +2332,69 @@ Run `memo config --path` to locate the file, or `memo --setup` to reconfigure."
                         self.modal = Modal::SymbolPicker { query: q, sel: 0 };
                     }
                     _ => self.modal = Modal::SymbolPicker { query, sel },
+                }
+            }
+            Modal::CommandPalette { query, sel, origin } => {
+                let filtered = filter_blocks(&query);
+                let max = filtered.len().saturating_sub(1);
+                match key.code {
+                    KeyCode::Enter => {
+                        match filtered.get(sel) {
+                            Some(block) => match block.action {
+                                BlockAction::Insert => {
+                                    if self.textarea.insert_str(block.template) {
+                                        self.dirty = true;
+                                        self.last_edit = Some(Instant::now());
+                                    }
+                                    for _ in 0..block.back {
+                                        self.textarea.move_cursor(CursorMove::Back);
+                                    }
+                                }
+                                BlockAction::EditTitle => self.open_title_edit(),
+                                BlockAction::Refine => self.start_refine(),
+                            },
+                            // No matches: don't silently discard what was typed.
+                            None => self.restore_palette_query(&query, origin),
+                        }
+                        // modal closes (stays Modal::None) unless the action above
+                        // opened a different one (e.g. EditTitle)
+                    }
+                    KeyCode::Esc => {
+                        self.restore_palette_query(&query, origin);
+                        // modal closes (stays Modal::None)
+                    }
+                    KeyCode::Up => {
+                        let sel = sel.saturating_sub(1);
+                        self.modal = Modal::CommandPalette { query, sel, origin };
+                    }
+                    KeyCode::Down => {
+                        let sel = (sel + 1).min(max);
+                        self.modal = Modal::CommandPalette { query, sel, origin };
+                    }
+                    KeyCode::Backspace if query.is_empty() && origin == PaletteOrigin::Slash => {
+                        // Un-type the "/" that opened the palette: leave nothing behind.
+                    }
+                    KeyCode::Backspace => {
+                        let mut q = query;
+                        q.pop();
+                        self.modal = Modal::CommandPalette {
+                            query: q,
+                            sel: 0,
+                            origin,
+                        };
+                    }
+                    KeyCode::Char(c)
+                        if !key.modifiers.contains(KeyModifiers::CONTROL) =>
+                    {
+                        let mut q = query;
+                        q.push(c);
+                        self.modal = Modal::CommandPalette {
+                            query: q,
+                            sel: 0,
+                            origin,
+                        };
+                    }
+                    _ => self.modal = Modal::CommandPalette { query, sel, origin },
                 }
             }
         }

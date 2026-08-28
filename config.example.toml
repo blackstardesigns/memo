@@ -73,6 +73,9 @@ venv = ""
 # Show the keyboard-shortcuts hint bar along the bottom of the screen.
 show_shortcuts = true
 
+# Show a blank line above the note title in the editor header.
+title_top_padding = true
+
 # --- Speech-to-text dictation (local, on-device) ---------------------------
 # In the editor, drive dictation with this key:
 #   hold it          -> push-to-talk: records while held, inserts on release
@@ -104,6 +107,16 @@ dictation_language = "en"
 # Live listening: how much trailing silence (milliseconds) ends a phrase and
 # triggers its transcription.
 dictation_silence_ms = 700
+
+# --- Command palette --------------------------------------------------------
+# In the editor, typing "/" at the start of a line opens the command palette
+# (insertable blocks like to-do/comment/link/heading, plus commands like
+# "Change title" and "Refine note"). This key opens the same palette from
+# anywhere in the line. Same syntax as dictation_key above.
+palette_key = "Ctrl+O"
+
+# Toggles "[ ]" / "[x]" on the current to-do line. Same syntax as dictation_key above.
+checkbox_key = "Ctrl+L"
 
 # The single prompt used when you press Ctrl+R to refine a note.
 refine_prompt = """

@@ -100,6 +100,19 @@ pub fn centered_rect(px: u16, py: u16, area: Rect) -> Rect {
         .split(vertical[1])[1]
 }
 
+/// A `width_pct`%-wide (centered horizontally), `height`-row-tall rectangle
+/// anchored to the bottom of `area`, leaving `margin` blank rows below it —
+/// e.g. `margin: 1` sits it directly above a one-row footer bar, card-style,
+/// rather than floating in the middle of the screen. `height` is capped to
+/// whatever room is actually available above the margin.
+pub fn bottom_rect(width_pct: u16, height: u16, area: Rect, margin: u16) -> Rect {
+    let height = height.min(area.height.saturating_sub(margin));
+    let width = (area.width as u32 * width_pct as u32 / 100) as u16;
+    let x = area.x + (area.width.saturating_sub(width)) / 2;
+    let y = area.y + area.height.saturating_sub(margin + height);
+    Rect { x, y, width, height }
+}
+
 /// Truncate to `max` display columns, appending an ellipsis when shortened.
 /// Measured in terminal cell width (not char count), so a wide character
 /// (CJK, emoji — 2 cells) can't make the result overflow its tile.
@@ -142,5 +155,15 @@ mod tests {
         let out = truncate("你好世界", 5);
         assert_eq!(out, "你好…");
         assert!(out.width() <= 5);
+    }
+
+    #[test]
+    fn bottom_rect_does_not_overflow_on_wide_terminals() {
+        let area = Rect { x: 0, y: 0, width: 1000, height: 40 };
+        let rect = bottom_rect(100, 5, area, 2);
+        assert_eq!(rect.width, 1000);
+        assert_eq!(rect.height, 5);
+        assert_eq!(rect.x, 0);
+        assert_eq!(rect.y, 33);
     }
 }

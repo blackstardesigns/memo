@@ -3,10 +3,10 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, Wrap};
 use ratatui::Frame;
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{filter_symbols, App, Modal};
-use crate::ui::centered_rect;
+use crate::app::{filter_blocks, filter_symbols, App, Modal, PaletteOrigin};
+use crate::ui::{centered_rect, truncate};
 
 pub fn draw(f: &mut Frame, app: &App) {
     let accent = app.theme.accent;
@@ -57,6 +57,9 @@ pub fn draw(f: &mut Frame, app: &App) {
         Modal::MoveNote { sel, .. } => draw_move(f, app, *sel, accent),
         Modal::CustomPrompt(buf) => draw_custom_prompt(f, app, buf),
         Modal::SymbolPicker { query, sel } => draw_symbol_picker(f, app, query, *sel),
+        Modal::CommandPalette { query, sel, origin } => {
+            draw_command_palette(f, app, query, *sel, *origin)
+        }
         Modal::ConfirmQuit => draw_box(
             f,
             " Quit memo? ",
@@ -459,6 +462,144 @@ fn draw_symbol_picker(f: &mut Frame, app: &App, query: &str, sel: usize) {
     );
 }
 
+/// The `/` command palette (insertable blocks plus a few action commands),
+/// opened with `/` at the start of a line or the configured palette key.
+/// Visually a clone of [`draw_symbol_picker`] so it matches the rest of the app.
+/// Cap on visible rows in the list before it scrolls — keeps the drawer from
+/// growing past this even if more entries are added later.
+const MAX_VISIBLE_BLOCKS: usize = 8;
+
+fn draw_command_palette(f: &mut Frame, app: &App, query: &str, sel: usize, origin: PaletteOrigin) {
+    // Filtered first so the drawer's height can hug its content: it shrinks
+    // as the query narrows the list, down to a single row for "no matches".
+    let filtered = filter_blocks(query);
+    // On a very short terminal, `bottom_rect` caps the outer rect but this
+    // function's own `Layout::Length` constraints still ask for the full
+    // `content_height`, so the list silently degrades (squished rows) rather
+    // than panicking — a pre-existing shape shared with `draw_help`, left as
+    // a known limitation rather than a real bug.
+    let list_rows = filtered.len().clamp(1, MAX_VISIBLE_BLOCKS) as u16;
+    let content_height = list_rows + 4; // header + 2 dividers + input
+
+    // Full-width drawer anchored to the bottom, just above the divider that
+    // caps the editor body (itself one row above the footer bar). Only the
+    // top edge gets its own border — the bottom and sides are already drawn
+    // by the existing divider and the terminal's own edges, so this doesn't
+    // redraw them.
+    let area = crate::ui::bottom_rect(100, content_height + 1, f.area(), 2);
+    f.render_widget(Clear, area);
+
+    let theme = &app.theme;
+    let block = Block::default()
+        .borders(Borders::TOP)
+        .border_style(Style::default().fg(theme.accent));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),         // header
+            Constraint::Length(1),         // divider
+            Constraint::Length(list_rows), // block list
+            Constraint::Length(1),         // divider
+            Constraint::Length(1),         // search input
+        ])
+        .split(inner);
+
+    // Header — reuse the app's own brand mark rather than a new icon.
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(
+                " ✦ ",
+                Style::default()
+                    .fg(Color::Rgb(127, 0, 255))
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                "Commands",
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ])),
+        chunks[0],
+    );
+
+    let divider = "─".repeat(inner.width as usize);
+    f.render_widget(
+        Paragraph::new(Span::styled(divider.clone(), Style::default().fg(theme.divider))),
+        chunks[1],
+    );
+
+    // Block list
+    let list_height = list_rows as usize;
+    let scroll = (sel + 1).saturating_sub(list_height);
+
+    let rows: Vec<Line> = filtered
+        .iter()
+        .enumerate()
+        .skip(scroll)
+        .take(list_height)
+        .map(|(i, b)| {
+            let selected = i == sel;
+            let marker = if selected { "▸ " } else { "  " };
+            let style = if selected {
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
+            // Gap = marker + label, in display columns (not bytes, so a
+            // non-ASCII label can't overflow the row), plus 2 for the
+            // trailing spaces the label span below appends after `b.label`.
+            let keywords_width = (inner.width as usize)
+                .saturating_sub(marker.width() + b.label.width() + 2);
+            Line::from(vec![
+                Span::styled(marker.to_string(), style),
+                Span::styled(format!("{}  ", b.label), style),
+                Span::styled(
+                    truncate(b.keywords, keywords_width),
+                    Style::default().fg(theme.border),
+                ),
+            ])
+        })
+        .collect();
+
+    let empty_msg = if filtered.is_empty() {
+        vec![Line::from(Span::styled(
+            "  no matches",
+            Style::default().fg(theme.border),
+        ))]
+    } else {
+        vec![]
+    };
+
+    f.render_widget(
+        Paragraph::new(if rows.is_empty() { empty_msg } else { rows }),
+        chunks[2],
+    );
+
+    f.render_widget(
+        Paragraph::new(Span::styled(divider, Style::default().fg(theme.divider))),
+        chunks[3],
+    );
+
+    // Search input, at the bottom. When the palette was opened by typing "/",
+    // show it so the user can see the character they typed is still
+    // accounted for.
+    let prefix = if origin == PaletteOrigin::Slash { "/" } else { "" };
+    let input_display = format!(" > {prefix}{query}▏");
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            input_display,
+            Style::default().fg(Color::Gray),
+        ))),
+        chunks[4],
+    );
+}
+
 fn draw_help(f: &mut Frame, app: &App) {
     let area = centered_rect(66, 84, f.area());
     f.render_widget(Clear, area);
@@ -562,6 +703,9 @@ fn draw_help(f: &mut Frame, app: &App) {
         bind("Ctrl+R", "refine with AI"),
         bind("Ctrl+P", "refine with custom prompt"),
         bind("Ctrl+M", "insert math symbol (∑ picker)"),
+        bind("/", "commands (at start of a line)"),
+        bind(&app.cfg.palette_key, "commands (anywhere)"),
+        bind(&app.cfg.checkbox_key, "toggle to-do [ ] / [x]"),
         bind("Tab", "toggle original / refined"),
         bind("Ctrl+T", "edit title"),
         bind("Ctrl+S", "save"),
@@ -674,5 +818,50 @@ mod tests {
             action_y < bottom_y - 1,
             "actions should have padding below them (actions {action_y}, bottom border {bottom_y})"
         );
+    }
+
+    #[test]
+    fn the_command_palette_renders_its_blocks() {
+        let mut app = test_app();
+        app.modal = Modal::CommandPalette {
+            query: String::new(),
+            sel: 0,
+            origin: PaletteOrigin::Slash,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+
+        let buf = terminal.backend().buffer().clone();
+        let (w, h) = (buf.area.width, buf.area.height);
+        let row = |y: u16| -> String {
+            (0..w).map(|x| buf.cell((x, y)).unwrap().symbol()).collect()
+        };
+        let all: String = (0..h).map(row).collect::<Vec<_>>().join("\n");
+
+        assert!(all.contains("Commands"));
+        assert!(all.contains("Change title"));
+        assert!(all.contains("To-do list"));
+        assert!(all.contains(" > /"));
+    }
+
+    #[test]
+    fn the_command_palette_shows_no_matches_for_an_unknown_query() {
+        let mut app = test_app();
+        app.modal = Modal::CommandPalette {
+            query: "zzzznotablock".to_string(),
+            sel: 0,
+            origin: PaletteOrigin::Key,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+
+        let buf = terminal.backend().buffer().clone();
+        let (w, h) = (buf.area.width, buf.area.height);
+        let row = |y: u16| -> String {
+            (0..w).map(|x| buf.cell((x, y)).unwrap().symbol()).collect()
+        };
+        let all: String = (0..h).map(row).collect::<Vec<_>>().join("\n");
+
+        assert!(all.contains("no matches"));
     }
 }

@@ -1,7 +1,7 @@
 [package]
 name = "memo"
 
-version = "0.1.3"
+version = "0.2.0"
 
 edition = "2021"
 description = "Terminal AI note-taker that refines notes with a local MLX LLM"

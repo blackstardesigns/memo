@@ -75,6 +75,8 @@ pub struct Config {
     pub venv: String,
     /// Show the keyboard-shortcuts hint bar along the bottom of the screen.
     pub show_shortcuts: bool,
+    /// Show a blank line above the note title in the editor header.
+    pub title_top_padding: bool,
 
     // --- Speech-to-text dictation ------------------------------------------
     /// Editor key that drives dictation: hold to push-to-talk, double-press to
@@ -95,6 +97,17 @@ pub struct Config {
     /// Live-listening: trailing silence (ms) that ends a phrase and triggers its
     /// transcription.
     pub dictation_silence_ms: u64,
+
+    // --- Command palette -----------------------------------------------------
+    /// Editor key that opens the command palette from anywhere in the line
+    /// (typing `/` at the start of a line also opens it). Same syntax as
+    /// [`dictation_key`](Config::dictation_key). Must be a top-level key in the
+    /// config file (above `[theme]`). See [`parse_key_binding`].
+    pub palette_key: String,
+    /// Editor key that toggles `[ ]` / `[x]` on the current to-do line. Same
+    /// syntax as [`dictation_key`](Config::dictation_key). Must be a top-level
+    /// key in the config file (above `[theme]`). See [`parse_key_binding`].
+    pub checkbox_key: String,
 
     /// Colors and padding for the UI.
     pub theme: Theme,
@@ -167,11 +180,14 @@ impl Default for Config {
             mlx_repo: String::new(),
             venv: String::new(),
             show_shortcuts: true,
+            title_top_padding: true,
             dictation_key: "F5".to_string(),
             dictation_model: "base.en".to_string(),
             dictation_model_path: String::new(),
             dictation_language: "en".to_string(),
             dictation_silence_ms: 700,
+            palette_key: "Ctrl+O".to_string(),
+            checkbox_key: "Ctrl+L".to_string(),
             theme: Theme::default(),
         }
     }
@@ -334,17 +350,21 @@ pub fn url_port(base_url: &str) -> Option<u16> {
 /// `F5` (no modifiers) if the string can't be understood, so a typo in the config
 /// never disables the editor.
 pub fn parse_key_binding(s: &str) -> (KeyCode, KeyModifiers) {
-    let fallback = (KeyCode::F(5), KeyModifiers::NONE);
+    parse_key_binding_opt(s).unwrap_or((KeyCode::F(5), KeyModifiers::NONE))
+}
+
+/// Parse a key-binding string, or `None` if it can't be understood.
+pub fn parse_key_binding_opt(s: &str) -> Option<(KeyCode, KeyModifiers)> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
-        return fallback;
+        return None;
     }
 
     let mut mods = KeyModifiers::NONE;
     let mut parts: Vec<&str> = trimmed.split('+').map(str::trim).collect();
     let key_tok = match parts.pop() {
         Some(k) if !k.is_empty() => k.to_ascii_lowercase(),
-        _ => return fallback,
+        _ => return None,
     };
     for m in parts {
         match m.to_ascii_lowercase().as_str() {
@@ -353,7 +373,7 @@ pub fn parse_key_binding(s: &str) -> (KeyCode, KeyModifiers) {
             "shift" => mods |= KeyModifiers::SHIFT,
             "meta" | "cmd" | "command" | "super" | "win" => mods |= KeyModifiers::SUPER,
             "" => {}
-            _ => return fallback, // unknown modifier => don't guess
+            _ => return None, // unknown modifier => don't guess
         }
     }
 
@@ -377,14 +397,14 @@ pub fn parse_key_binding(s: &str) -> (KeyCode, KeyModifiers) {
         s if s.starts_with('f') && s.len() > 1 && s[1..].chars().all(|c| c.is_ascii_digit()) => {
             match s[1..].parse::<u8>() {
                 Ok(n) if (1..=24).contains(&n) => KeyCode::F(n),
-                _ => return fallback,
+                _ => return None,
             }
         }
         // Single character (letter, digit, punctuation).
         s if s.chars().count() == 1 => KeyCode::Char(s.chars().next().unwrap()),
-        _ => return fallback,
+        _ => return None,
     };
-    (code, mods)
+    Some((code, mods))
 }
 
 /// Whether a received key event matches a parsed binding. Compares the key code
@@ -477,6 +497,9 @@ venv = ""
 # Show the keyboard-shortcuts hint bar along the bottom of the screen.
 show_shortcuts = true
 
+# Show a blank line above the note title in the editor header.
+title_top_padding = true
+
 # --- Speech-to-text dictation (local, on-device) ---------------------------
 # In the editor, drive dictation with this key:
 #   hold it          -> push-to-talk: records while held, inserts on release
@@ -508,6 +531,16 @@ dictation_language = "en"
 # Live listening: how much trailing silence (milliseconds) ends a phrase and
 # triggers its transcription.
 dictation_silence_ms = 700
+
+# --- Command palette --------------------------------------------------------
+# In the editor, typing "/" at the start of a line opens the command palette
+# (insertable blocks like to-do/comment/link/heading, plus commands like
+# "Change title" and "Refine note"). This key opens the same palette from
+# anywhere in the line. Same syntax as dictation_key above.
+palette_key = "Ctrl+O"
+
+# Toggles "[ ]" / "[x]" on the current to-do line. Same syntax as dictation_key above.
+checkbox_key = "Ctrl+L"
 
 # The single prompt used when you press Ctrl+R to refine a note.
 refine_prompt = """
@@ -643,11 +676,27 @@ mod tests {
         // would make TOML ignore it). Anchor on line starts to avoid matching the
         // word "[theme]" inside a comment.
         let key_pos = DEFAULT_CONFIG_TOML.find("\ndictation_key =").unwrap();
+        let palette_pos = DEFAULT_CONFIG_TOML.find("\npalette_key =").unwrap();
+        let checkbox_pos = DEFAULT_CONFIG_TOML.find("\ncheckbox_key =").unwrap();
         let theme_pos = DEFAULT_CONFIG_TOML.find("\n[theme]").unwrap();
         assert!(
             key_pos < theme_pos,
             "dictation_key assignment must precede the [theme] table"
         );
+        assert!(
+            palette_pos < theme_pos,
+            "palette_key assignment must precede the [theme] table"
+        );
+        assert!(
+            checkbox_pos < theme_pos,
+            "checkbox_key assignment must precede the [theme] table"
+        );
+    }
+
+    #[test]
+    fn parse_key_binding_opt_returns_none_for_unparseable_strings() {
+        assert_eq!(parse_key_binding_opt("F5x"), None);
+        assert_eq!(parse_key_binding_opt("hyper+k"), None);
     }
 
     #[test]

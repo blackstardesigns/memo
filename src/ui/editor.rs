@@ -11,10 +11,11 @@ use crate::app::{App, EditorView, Modal, RefineStatus};
 use crate::dictation::DictationStatus;
 
 pub fn draw(f: &mut Frame, app: &App, area: Rect) {
+    let header_height = if app.cfg.title_top_padding { 3 } else { 2 };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(2),
+            Constraint::Length(header_height),
             Constraint::Length(1),
             Constraint::Min(0),
             Constraint::Length(1),
@@ -64,7 +65,12 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         format!(" created {created}    modified {modified}"),
         Style::default().fg(theme.meta),
     ));
-    f.render_widget(Paragraph::new(vec![line1, line2]), area);
+    let lines = if app.cfg.title_top_padding {
+        vec![Line::raw(""), line1, line2]
+    } else {
+        vec![line1, line2]
+    };
+    f.render_widget(Paragraph::new(lines), area);
 }
 
 fn draw_divider(f: &mut Frame, app: &App, area: Rect) {
@@ -367,7 +373,7 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     let hint = app
         .cfg
         .show_shortcuts
-        .then_some(" ^R refine · ^T title · ^H help ");
+        .then_some(" / commands · ^R refine · ^H help ");
 
     // Right indicator: a red, animated "listening" cue (mirroring the refine
     // spinner) takes priority over the refine status while dictation is active.

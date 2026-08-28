@@ -20,6 +20,7 @@ No cloud. No account. No subscription. Your notes stay on your machine.
 ---
 
 - **Keyboard-first terminal UI** — press `n`, type, done. Capture a thought before it escapes.
+- **Command palette** — `/` at the start of a line, or `Ctrl+O` anywhere in it. Insert to-dos, callouts, links, and headings, or run actions like change title and refine.
 - **Local AI refinement** — `Ctrl+R` cleans up grammar and adds Markdown structure using a model running on *your* machine (MLX or Ollama). The original is always kept, side by side with the refined version.
 - **Offline dictation** — hold `F5` for push-to-talk, double-press for continuous listening. Speech-to-text runs locally via whisper.cpp.
 - **Plain Markdown files** — YAML frontmatter, atomic saves, fully portable without the app.
@@ -140,6 +141,9 @@ With `auto_start_server = true`, `memo` starts `ollama serve` when needed. If Ol
 | `Ctrl+R` | Refine note with AI |
 | `Ctrl+P` | Refine with a custom one-off prompt |
 | `Ctrl+M` | Insert math symbol (∑ picker) |
+| `/` | Command palette (to-do, callout, link, heading, comment, change title, refine) — at start of a line |
+| `Ctrl+O` | Command palette — from anywhere in the line |
+| `Ctrl+L` | Toggle to-do `[ ]` / `[x]` |
 | `Tab` | Switch original/refined view |
 | `Ctrl+T` | Rename note |
 | `Ctrl+S` | Save |

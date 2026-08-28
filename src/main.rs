@@ -994,4 +994,262 @@ mod smoke {
         app.on_key(code(KeyCode::Enter)); // commit the title
         assert_eq!(app.editing.as_ref().unwrap().meta.title, "New Multi Line");
     }
+
+    #[test]
+    fn filter_blocks_matches_label_and_keywords() {
+        use crate::app::filter_blocks;
+        assert_eq!(filter_blocks("").len(), crate::app::BLOCKS.len());
+        let by_label = filter_blocks("todo");
+        assert_eq!(by_label.len(), 1);
+        assert_eq!(by_label[0].label, "To-do list");
+        let by_keyword = filter_blocks("checkbox");
+        assert_eq!(by_keyword.len(), 1);
+        assert_eq!(by_keyword[0].label, "To-do list");
+        assert!(filter_blocks("no such block").is_empty());
+    }
+
+    #[test]
+    fn slash_at_line_start_opens_the_block_palette() {
+        let mut app = test_app();
+        app.on_key(key('n')); // empty note, editor open, cursor at start
+        app.on_key(key('/'));
+        assert!(matches!(app.modal, crate::app::Modal::CommandPalette { .. }));
+        render(&mut app);
+    }
+
+    #[test]
+    fn slash_mid_line_stays_a_literal_character() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        typed(&mut app, "http:/");
+        assert!(matches!(app.modal, crate::app::Modal::None));
+        assert_eq!(app.textarea.lines().join("\n"), "http:/");
+    }
+
+    #[test]
+    fn slash_after_only_whitespace_on_the_line_opens_the_palette() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        typed(&mut app, "  ");
+        app.on_key(key('/'));
+        assert!(matches!(app.modal, crate::app::Modal::CommandPalette { .. }));
+    }
+
+    #[test]
+    fn selecting_the_todo_block_inserts_a_markdown_checkbox() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        app.on_key(key('/'));
+        typed(&mut app, "todo");
+        app.on_key(code(KeyCode::Enter));
+        assert!(matches!(app.modal, crate::app::Modal::None));
+        assert_eq!(app.textarea.lines().join("\n"), "- [ ] ");
+    }
+
+    #[test]
+    fn selecting_change_title_from_the_palette_opens_the_title_edit_modal() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        app.on_key(key('/'));
+        typed(&mut app, "change title");
+        app.on_key(code(KeyCode::Enter));
+        assert!(matches!(app.modal, crate::app::Modal::TitleEdit { .. }));
+    }
+
+    #[test]
+    fn selecting_refine_note_from_the_palette_starts_a_refine() {
+        let mut app = app_with_server(
+            r##"{"choices":[{"message":{"content":"refined"}}]}"##,
+        );
+        app.on_key(key('n'));
+        typed(&mut app, "buy milk");
+        app.on_key(ctrl('o')); // default palette_key, opens anywhere in the line
+        typed(&mut app, "refine note");
+        app.on_key(code(KeyCode::Enter));
+        assert!(matches!(app.modal, crate::app::Modal::None));
+        wait_for_refine(&mut app);
+        assert_eq!(app.refine_status(), RefineStatus::Done);
+    }
+
+    #[test]
+    fn escaping_a_slash_palette_restores_the_typed_text() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        app.on_key(key('/'));
+        typed(&mut app, "usr");
+        app.on_key(code(KeyCode::Esc));
+        assert!(matches!(app.modal, crate::app::Modal::None));
+        assert_eq!(app.textarea.lines().join("\n"), "/usr");
+    }
+
+    #[test]
+    fn enter_on_a_slash_palette_with_no_matches_restores_the_typed_text() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        app.on_key(key('/'));
+        typed(&mut app, "zzz");
+        app.on_key(code(KeyCode::Enter));
+        assert!(matches!(app.modal, crate::app::Modal::None));
+        assert_eq!(app.textarea.lines().join("\n"), "/zzz");
+    }
+
+    #[test]
+    fn backspacing_out_of_an_empty_palette_leaves_no_slash() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        app.on_key(key('/'));
+        app.on_key(code(KeyCode::Backspace));
+        assert!(matches!(app.modal, crate::app::Modal::None));
+        assert_eq!(app.textarea.lines().join("\n"), "");
+    }
+
+    #[test]
+    fn escaping_a_key_opened_palette_inserts_nothing() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        typed(&mut app, "hello ");
+        app.on_key(ctrl('o')); // default palette_key
+        assert!(matches!(app.modal, crate::app::Modal::CommandPalette { .. }));
+        app.on_key(code(KeyCode::Esc));
+        assert_eq!(app.textarea.lines().join("\n"), "hello ");
+    }
+
+    #[test]
+    fn the_configured_key_opens_the_palette_anywhere_in_a_line() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        typed(&mut app, "mid line");
+        app.on_key(ctrl('o'));
+        assert!(matches!(app.modal, crate::app::Modal::CommandPalette { .. }));
+    }
+
+    #[test]
+    fn toggling_a_checkbox_flips_it_and_keeps_the_cursor() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        typed(&mut app, "- [ ] buy milk");
+        let cursor_before = app.textarea.cursor();
+        app.on_key(ctrl('l')); // default checkbox_key
+        assert_eq!(app.textarea.lines().join("\n"), "- [x] buy milk");
+        assert_eq!(app.textarea.cursor(), cursor_before);
+        app.on_key(ctrl('l'));
+        assert_eq!(app.textarea.lines().join("\n"), "- [ ] buy milk");
+    }
+
+    #[test]
+    fn toggling_a_checkbox_tolerates_extra_space_after_the_bullet() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        typed(&mut app, "-  [ ] buy milk");
+        app.on_key(ctrl('l')); // default checkbox_key
+        assert_eq!(app.textarea.lines().join("\n"), "-  [x] buy milk");
+    }
+
+    #[test]
+    fn down_arrow_on_the_last_line_opens_a_new_line_below() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        typed(&mut app, "line one\nline two");
+        app.on_key(code(KeyCode::Home)); // first letter of "line two"
+        let lines_before = app.textarea.lines().len();
+
+        app.on_key(code(KeyCode::Down));
+
+        assert_eq!(app.textarea.lines().len(), lines_before + 1);
+        assert_eq!(app.textarea.lines()[lines_before - 1], "line two");
+        assert_eq!(app.textarea.lines()[lines_before], "");
+        assert_eq!(app.textarea.cursor(), (lines_before, 0));
+    }
+
+    #[test]
+    fn down_arrow_above_the_last_line_moves_down_normally() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        typed(&mut app, "line one\nline two\nline three");
+        app.on_key(code(KeyCode::Home));
+        app.on_key(code(KeyCode::Up)); // now on "line two"
+        let lines_before = app.textarea.lines().len();
+
+        app.on_key(code(KeyCode::Down));
+
+        assert_eq!(app.textarea.lines().len(), lines_before, "no line inserted");
+        assert_eq!(app.textarea.cursor().0, 2, "moved down to the last line");
+    }
+
+    fn repeat(k: KeyCode) -> KeyEvent {
+        KeyEvent {
+            code: k,
+            modifiers: KeyModifiers::NONE,
+            kind: crossterm::event::KeyEventKind::Repeat,
+            state: crossterm::event::KeyEventState::NONE,
+        }
+    }
+
+    #[test]
+    fn holding_down_arrow_at_the_bottom_adds_exactly_one_blank_line() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        typed(&mut app, "line one\nline two");
+        let lines_before = app.textarea.lines().len();
+
+        app.on_key_event(code(KeyCode::Down)); // Press
+        for _ in 0..5 {
+            app.on_key_event(repeat(KeyCode::Down)); // held: Repeat events
+        }
+
+        assert_eq!(app.textarea.lines().len(), lines_before + 1);
+    }
+
+    #[test]
+    fn down_arrow_on_an_already_blank_last_line_adds_nothing() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        typed(&mut app, "line one\n");
+        let lines_before = app.textarea.lines().len();
+
+        app.on_key(code(KeyCode::Down));
+
+        assert_eq!(app.textarea.lines().len(), lines_before);
+    }
+
+    #[test]
+    fn opening_an_existing_note_places_the_cursor_at_the_end() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        typed(&mut app, "line one\nline two\nline three");
+        app.on_key(code(KeyCode::Esc)); // save and return to list
+        assert!(matches!(app.screen, crate::app::Screen::List));
+
+        app.on_key(code(KeyCode::Enter)); // reopen the note
+        assert!(matches!(app.screen, crate::app::Screen::Editor));
+
+        let lines = app.textarea.lines();
+        let last_row = lines.len() - 1;
+        let last_col = lines[last_row].chars().count();
+        assert_eq!(app.textarea.cursor(), (last_row, last_col));
+    }
+
+    #[test]
+    fn toggling_views_does_not_jump_the_cursor_to_the_last_line() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        typed(&mut app, "line one\nline two\nline three");
+        app.editing.as_mut().unwrap().refined = Some("refined text".to_string());
+
+        app.on_key(code(KeyCode::Tab)); // -> refined
+        app.on_key(code(KeyCode::Tab)); // -> original
+        // Before the fix, `load_view` (via `build_textarea`) always landed the
+        // cursor on the last line; toggling views should not do that.
+        let lines = app.textarea.lines();
+        assert_ne!(app.textarea.cursor().0, lines.len() - 1);
+    }
+
+    #[test]
+    fn checkbox_key_on_a_non_todo_line_is_a_no_op() {
+        let mut app = test_app();
+        app.on_key(key('n'));
+        typed(&mut app, "just some text");
+        app.on_key(ctrl('l'));
+        assert_eq!(app.textarea.lines().join("\n"), "just some text");
+    }
 }
